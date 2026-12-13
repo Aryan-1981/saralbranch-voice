@@ -1,0 +1,7 @@
+google-genai>=3.2.0
+sounddevice
+numpy
+python-dotenv
+fastapi
+uvicorn
+websockets

@@ -24,16 +24,41 @@ _SENSITIVE_LATIN_PATTERN = re.compile(
 )
 _SENSITIVE_HINDI_KEYWORDS = ("ओटीपी", "पिन", "पासवर्ड")
 
+pii_masked_count: int = 0
+scam_alerts_count: int = 0
 
-def sanitize_transcript(text: str) -> tuple[str, bool, str]:
+
+def get_counters() -> dict[str, int]:
+    """Return cumulative guardrail counters."""
+    return {
+        "pii_masked": pii_masked_count,
+        "scam_alerts": scam_alerts_count,
+    }
+
+
+def reset_counters() -> None:
+    """Reset cumulative guardrail counters."""
+    global pii_masked_count, scam_alerts_count
+    pii_masked_count = 0
+    scam_alerts_count = 0
+
+
+def sanitize_transcript(
+    text: str,
+    *,
+    count_events: bool = True,
+) -> tuple[str, bool, str]:
     """Mask sensitive numbers and detect scam/sensitive keywords in text.
 
     Args:
         text: Raw visitor or assistant transcript text.
+        count_events: Whether to increment cumulative guardrail counters.
 
     Returns:
         A tuple of (masked_text, alert_triggered, warning_message).
     """
+    global pii_masked_count, scam_alerts_count
+
     if not text:
         return "", False, ""
 
@@ -55,6 +80,11 @@ def sanitize_transcript(text: str) -> tuple[str, bool, str]:
 
     if not pii_found and not keyword_found:
         return masked, False, ""
+
+    if count_events:
+        if pii_found:
+            pii_masked_count += 1
+        scam_alerts_count += 1
 
     if pii_found and keyword_found:
         warning = (

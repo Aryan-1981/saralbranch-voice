@@ -1,0 +1,967 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ShaktiSaathi Desk — SaralBranch Voice</title>
+  <style>
+    :root {
+      --bg: #F8FAFC;
+      --surface: rgba(255, 255, 255, 0.78);
+      --surface-strong: rgba(255, 255, 255, 0.94);
+      --border: rgba(148, 163, 184, 0.28);
+      --text: #0F172A;
+      --text-muted: #475569;
+      --primary: #0F766E;
+      --primary-hover: #0D5F59;
+      --primary-soft: rgba(15, 118, 110, 0.1);
+      --accent: #1D4ED8;
+      --danger: #B91C1C;
+      --danger-bg: #FEF2F2;
+      --danger-border: #FCA5A5;
+      --success: #047857;
+      --success-bg: #ECFDF5;
+      --success-border: #6EE7B7;
+      --amber: #B45309;
+      --amber-bg: #FFFBEB;
+      --amber-border: #FCD34D;
+      --shadow: 0 18px 40px rgba(15, 23, 42, 0.06);
+      --radius-lg: 24px;
+      --radius-md: 16px;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans Devanagari",
+        "Noto Sans Tamil", Roboto, Helvetica, Arial, sans-serif;
+      background:
+        radial-gradient(circle at 12% 10%, rgba(15, 118, 110, 0.09), transparent 36%),
+        radial-gradient(circle at 88% 12%, rgba(29, 78, 216, 0.08), transparent 34%),
+        radial-gradient(circle at 50% 95%, rgba(245, 158, 11, 0.07), transparent 40%),
+        var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      line-height: 1.5;
+      padding: 20px;
+    }
+
+    .app {
+      max-width: 1320px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+    }
+
+    /* Header */
+    .header {
+      background: var(--surface);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      box-shadow: var(--shadow);
+      padding: 18px 24px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+    }
+
+    .brand-icon {
+      width: 52px;
+      height: 52px;
+      border-radius: 16px;
+      background: linear-gradient(135deg, #0F766E, #0EA5E9);
+      color: #FFFFFF;
+      display: grid;
+      place-items: center;
+      font-size: 26px;
+      font-weight: 700;
+      box-shadow: 0 8px 20px rgba(15, 118, 110, 0.24);
+      flex-shrink: 0;
+    }
+
+    .brand-title {
+      font-size: clamp(1.35rem, 2.2vw, 1.7rem);
+      font-weight: 800;
+      letter-spacing: -0.02em;
+      color: var(--text);
+    }
+
+    .brand-subtitle {
+      font-size: 0.98rem;
+      color: var(--text-muted);
+      margin-top: 2px;
+    }
+
+    .header-controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .lang-pills {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      background: rgba(241, 245, 249, 0.9);
+      padding: 6px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+    }
+
+    .lang-pill {
+      border: none;
+      background: transparent;
+      color: var(--text-muted);
+      font-size: 1rem;
+      font-weight: 600;
+      padding: 8px 16px;
+      border-radius: 999px;
+      cursor: pointer;
+      transition: all 0.2s ease;
+    }
+
+    .lang-pill:hover {
+      color: var(--text);
+      background: rgba(255, 255, 255, 0.8);
+    }
+
+    .lang-pill.active {
+      background: #FFFFFF;
+      color: var(--primary);
+      box-shadow: 0 2px 8px rgba(15, 23, 42, 0.08);
+    }
+
+    .shield-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      background: var(--success-bg);
+      color: var(--success);
+      border: 1px solid var(--success-border);
+      padding: 10px 16px;
+      border-radius: 999px;
+      font-size: 0.98rem;
+      font-weight: 700;
+      white-space: nowrap;
+    }
+
+    .shield-dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: #10B981;
+      box-shadow: 0 0 0 4px rgba(16, 185, 129, 0.2);
+    }
+
+    /* Main Grid */
+    .workspace {
+      display: grid;
+      grid-template-columns: 1.25fr 0.95fr;
+      gap: 20px;
+      align-items: start;
+    }
+
+    .card {
+      background: var(--surface);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      box-shadow: var(--shadow);
+      padding: 24px;
+    }
+
+    .card-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 18px;
+    }
+
+    .card-title {
+      font-size: 1.3rem;
+      font-weight: 800;
+      color: var(--text);
+    }
+
+    .card-caption {
+      font-size: 0.98rem;
+      color: var(--text-muted);
+    }
+
+    /* Voice Controls */
+    .voice-control-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 16px;
+      background: var(--surface-strong);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      padding: 16px 20px;
+      margin-bottom: 16px;
+    }
+
+    .btn-session {
+      border: none;
+      border-radius: 16px;
+      padding: 16px 28px;
+      font-size: 1.15rem;
+      font-weight: 800;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      transition: transform 0.15s ease, background 0.2s ease, box-shadow 0.2s ease;
+      background: var(--primary);
+      color: #FFFFFF;
+      box-shadow: 0 10px 24px rgba(15, 118, 110, 0.26);
+    }
+
+    .btn-session:hover:not(:disabled) {
+      background: var(--primary-hover);
+      transform: translateY(-1px);
+    }
+
+    .btn-session.running {
+      background: #DC2626;
+      box-shadow: 0 10px 24px rgba(220, 38, 38, 0.24);
+    }
+
+    .btn-session.running:hover:not(:disabled) {
+      background: #B91C1C;
+    }
+
+    .btn-session:disabled {
+      opacity: 0.65;
+      cursor: wait;
+    }
+
+    .voice-status {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      flex: 1;
+      min-width: 220px;
+    }
+
+    .wave-indicator {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      height: 36px;
+      padding: 0 10px;
+      border-radius: 12px;
+      background: #F1F5F9;
+      border: 1px solid var(--border);
+    }
+
+    .wave-bar {
+      width: 5px;
+      height: 10px;
+      border-radius: 999px;
+      background: #94A3B8;
+      transition: background 0.2s ease;
+    }
+
+    .wave-indicator.connecting .wave-bar {
+      background: #D97706;
+      animation: pulseBar 1s ease-in-out infinite;
+    }
+
+    .wave-indicator.active .wave-bar {
+      background: var(--primary);
+      animation: pulseBar 0.85s ease-in-out infinite;
+    }
+
+    .wave-indicator.error .wave-bar {
+      background: #DC2626;
+    }
+
+    .wave-bar:nth-child(2) { animation-delay: 0.12s; }
+    .wave-bar:nth-child(3) { animation-delay: 0.24s; }
+    .wave-bar:nth-child(4) { animation-delay: 0.36s; }
+    .wave-bar:nth-child(5) { animation-delay: 0.48s; }
+
+    @keyframes pulseBar {
+      0%, 100% { height: 8px; opacity: 0.55; }
+      50% { height: 28px; opacity: 1; }
+    }
+
+    .status-text {
+      font-size: 1.05rem;
+      font-weight: 600;
+      color: var(--text);
+    }
+
+    /* Scam Warning Banner */
+    .scam-banner {
+      display: none;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 14px;
+      background: var(--danger-bg);
+      border: 2px solid var(--danger-border);
+      color: var(--danger);
+      border-radius: var(--radius-md);
+      padding: 16px 18px;
+      margin-bottom: 16px;
+      font-size: 1.06rem;
+      font-weight: 700;
+    }
+
+    .scam-banner.visible {
+      display: flex;
+      animation: slideDown 0.25s ease-out;
+    }
+
+    @keyframes slideDown {
+      from { opacity: 0; transform: translateY(-6px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    .scam-dismiss {
+      border: 1px solid var(--danger-border);
+      background: #FFFFFF;
+      color: var(--danger);
+      border-radius: 10px;
+      padding: 6px 12px;
+      font-size: 0.92rem;
+      font-weight: 700;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+
+    /* Chat Bubbles */
+    .chat-feed {
+      background: rgba(255, 255, 255, 0.72);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      padding: 18px;
+      min-height: 410px;
+      max-height: 540px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .empty-chat {
+      margin: auto;
+      text-align: center;
+      color: var(--text-muted);
+      font-size: 1.12rem;
+      max-width: 440px;
+      padding: 24px;
+    }
+
+    .bubble {
+      max-width: 88%;
+      padding: 14px 18px;
+      border-radius: 20px;
+      font-size: 1.18rem;
+      line-height: 1.55;
+      box-shadow: 0 4px 12px rgba(15, 23, 42, 0.04);
+      word-wrap: break-word;
+    }
+
+    .bubble.visitor {
+      align-self: flex-end;
+      background: #E0F2FE;
+      color: #0C4A6E;
+      border: 1px solid #BAE6FD;
+      border-bottom-right-radius: 6px;
+    }
+
+    .bubble.assistant {
+      align-self: flex-start;
+      background: #FFFFFF;
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-bottom-left-radius: 6px;
+    }
+
+    .bubble-label {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 0.88rem;
+      font-weight: 800;
+      letter-spacing: 0.02em;
+      text-transform: uppercase;
+      margin-bottom: 4px;
+      opacity: 0.85;
+    }
+
+    .bubble.masked {
+      border-color: var(--danger-border);
+      background: #FFF5F5;
+    }
+
+    .mask-tag {
+      display: inline-block;
+      font-size: 0.78rem;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: var(--danger-bg);
+      color: var(--danger);
+      border: 1px solid var(--danger-border);
+    }
+
+    /* Right Panel: Realistic Bank Counter Slip */
+    .slip-card {
+      background: #FFFFFF;
+      border: 1px solid #CBD5E1;
+      border-radius: 22px;
+      overflow: hidden;
+      box-shadow: 0 14px 30px rgba(15, 23, 42, 0.07);
+    }
+
+    .slip-top {
+      background: linear-gradient(135deg, #0F766E 0%, #0E7490 100%);
+      color: #FFFFFF;
+      padding: 20px 22px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .slip-bank {
+      font-size: 0.92rem;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      opacity: 0.9;
+      font-weight: 700;
+    }
+
+    .slip-token {
+      font-size: 2rem;
+      font-weight: 900;
+      letter-spacing: -0.02em;
+      margin-top: 2px;
+    }
+
+    .counter-badge {
+      background: rgba(255, 255, 255, 0.18);
+      border: 1px solid rgba(255, 255, 255, 0.45);
+      color: #FFFFFF;
+      padding: 10px 18px;
+      border-radius: 14px;
+      font-size: 1.2rem;
+      font-weight: 800;
+      text-align: center;
+      white-space: nowrap;
+    }
+
+    .slip-body {
+      padding: 22px;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+    }
+
+    .slip-perforation {
+      border-top: 2px dashed #CBD5E1;
+      margin: 0 -22px;
+    }
+
+    .slip-field-label {
+      font-size: 0.88rem;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--text-muted);
+      font-weight: 700;
+      margin-bottom: 4px;
+    }
+
+    .slip-field-value {
+      font-size: 1.2rem;
+      font-weight: 700;
+      color: var(--text);
+    }
+
+    .slip-summary {
+      font-size: 1.08rem;
+      font-weight: 500;
+      color: #1E293B;
+      background: #F8FAFC;
+      border: 1px solid #E2E8F0;
+      border-radius: 14px;
+      padding: 12px 14px;
+    }
+
+    .doc-list {
+      list-style: none;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .doc-item {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 1.06rem;
+      font-weight: 600;
+      color: var(--text);
+      background: #F8FAFC;
+      border: 1px solid #E2E8F0;
+      border-radius: 12px;
+      padding: 10px 12px;
+    }
+
+    .doc-check {
+      width: 24px;
+      height: 24px;
+      border-radius: 8px;
+      background: var(--primary-soft);
+      color: var(--primary);
+      display: grid;
+      place-items: center;
+      font-weight: 900;
+      flex-shrink: 0;
+    }
+
+    .safety-reminder {
+      background: var(--amber-bg);
+      border: 1px solid var(--amber-border);
+      color: var(--amber);
+      border-radius: 14px;
+      padding: 12px 14px;
+      font-size: 0.98rem;
+      font-weight: 600;
+      line-height: 1.45;
+    }
+
+    .slip-meta {
+      font-size: 0.9rem;
+      color: var(--text-muted);
+    }
+
+    .btn-print {
+      width: 100%;
+      border: 2px solid var(--primary);
+      background: #FFFFFF;
+      color: var(--primary);
+      border-radius: 14px;
+      padding: 14px 20px;
+      font-size: 1.1rem;
+      font-weight: 800;
+      cursor: pointer;
+      transition: all 0.2s ease;
+    }
+
+    .btn-print:hover {
+      background: var(--primary);
+      color: #FFFFFF;
+    }
+
+    /* Responsive */
+    @media (max-width: 980px) {
+      .workspace {
+        grid-template-columns: 1fr;
+      }
+      .chat-feed {
+        min-height: 300px;
+      }
+    }
+
+    /* Print only the counter slip */
+    @media print {
+      body {
+        background: #FFFFFF;
+        padding: 0;
+      }
+      .header,
+      .left-panel,
+      .right-panel-header,
+      .btn-print {
+        display: none !important;
+      }
+      .workspace {
+        display: block;
+      }
+      .right-panel {
+        border: none;
+        box-shadow: none;
+        padding: 0;
+        background: #FFFFFF;
+      }
+      .slip-card {
+        box-shadow: none;
+        max-width: 480px;
+        margin: 24px auto;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <header class="header">
+      <div class="brand">
+        <div class="brand-icon" aria-hidden="true">₹</div>
+        <div>
+          <h1 class="brand-title">ShaktiSaathi Desk — SaralBranch Voice</h1>
+          <p class="brand-subtitle">Gentle, private voice banking assistant for senior citizens</p>
+        </div>
+      </div>
+
+      <div class="header-controls">
+        <div class="lang-pills" role="group" aria-label="Preferred language">
+          <button class="lang-pill" data-lang="हिंदी">हिंदी</button>
+          <button class="lang-pill active" data-lang="Hinglish">Hinglish</button>
+          <button class="lang-pill" data-lang="मराठी">मराठी</button>
+          <button class="lang-pill" data-lang="தமிழ்">தமிழ்</button>
+        </div>
+
+        <div class="shield-badge" id="shieldBadge" aria-live="polite">
+          <span class="shield-dot" aria-hidden="true"></span>
+          <span id="shieldText">0 PII Leaks | OTP Shield Active</span>
+        </div>
+      </div>
+    </header>
+
+    <main class="workspace">
+      <!-- Left Panel: Voice Companion -->
+      <section class="card left-panel">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">Voice Companion</h2>
+            <p class="card-caption">Speak slowly and clearly — no personal numbers needed</p>
+          </div>
+        </div>
+
+        <div class="voice-control-bar">
+          <button id="sessionBtn" class="btn-session" type="button">
+            <span id="sessionBtnIcon" aria-hidden="true">🎤</span>
+            <span id="sessionBtnLabel">Bolna Shuru Karein (Start Session)</span>
+          </button>
+
+          <div class="voice-status" aria-live="polite">
+            <div class="wave-indicator" id="waveIndicator" aria-hidden="true">
+              <span class="wave-bar"></span>
+              <span class="wave-bar"></span>
+              <span class="wave-bar"></span>
+              <span class="wave-bar"></span>
+              <span class="wave-bar"></span>
+            </div>
+            <div class="status-text" id="statusText">Ready to start voice session</div>
+          </div>
+        </div>
+
+        <div class="scam-banner" id="scamBanner" role="alert">
+          <div id="scamBannerText">
+            सावधान! कृपया OTP, PIN, CVV या पासवर्ड किसी के साथ साझा न करें।
+          </div>
+          <button class="scam-dismiss" id="scamDismiss" type="button">Dismiss</button>
+        </div>
+
+        <div class="chat-feed" id="chatFeed" aria-live="polite">
+          <div class="empty-chat" id="emptyChat">
+            नमस्ते! <strong>Bolna Shuru Karein</strong> दबाएँ और पासबुक, जमा (deposit),
+            ऑटो-डेबिट या KYC के बारे में आराम से पूछें।
+          </div>
+        </div>
+      </section>
+
+      <!-- Right Panel: Warm Desk Briefing Slip -->
+      <section class="card right-panel">
+        <div class="card-header right-panel-header">
+          <div>
+            <h2 class="card-title">Warm Desk Briefing Slip</h2>
+            <p class="card-caption">Auto-filled when ShaktiSaathi prepares your counter token</p>
+          </div>
+        </div>
+
+        <article class="slip-card" id="slipCard">
+          <div class="slip-top">
+            <div>
+              <div class="slip-bank">SaralBranch Priority Token</div>
+              <div class="slip-token" id="slipToken">Token #B-104</div>
+            </div>
+            <div class="counter-badge" id="slipCounter">Counter 1</div>
+          </div>
+
+          <div class="slip-body">
+            <div>
+              <div class="slip-field-label">Visitor Name</div>
+              <div class="slip-field-value" id="slipVisitor">Waiting for visitor details…</div>
+            </div>
+
+            <div>
+              <div class="slip-field-label">Issue Summary</div>
+              <div class="slip-summary" id="slipSummary">
+                Ask ShaktiSaathi for help with Passbook, Deposit, Auto-Debit, or KYC to
+                generate your personalized briefing slip.
+              </div>
+            </div>
+
+            <div class="slip-perforation" aria-hidden="true"></div>
+
+            <div>
+              <div class="slip-field-label">Documents Checklist</div>
+              <ul class="doc-list" id="slipDocs">
+                <li class="doc-item">
+                  <span class="doc-check" aria-hidden="true">✓</span>
+                  <span>Passbook (पासबुक)</span>
+                </li>
+                <li class="doc-item">
+                  <span class="doc-check" aria-hidden="true">✓</span>
+                  <span>Valid Photo ID (Aadhaar / PAN / Voter ID)</span>
+                </li>
+              </ul>
+            </div>
+
+            <div class="safety-reminder">
+              <strong>Safety Reminder:</strong> Bank staff will never ask for your OTP, ATM PIN,
+              CVV, or password. Show only this slip and required documents at the counter.
+            </div>
+
+            <div class="slip-meta" id="slipMeta">Ready to print for priority assistance</div>
+
+            <button class="btn-print" id="printBtn" type="button">
+              🖨 Print / Save Token
+            </button>
+          </div>
+        </article>
+      </section>
+    </main>
+  </div>
+
+  <script>
+    const sessionBtn = document.getElementById("sessionBtn");
+    const sessionBtnIcon = document.getElementById("sessionBtnIcon");
+    const sessionBtnLabel = document.getElementById("sessionBtnLabel");
+    const waveIndicator = document.getElementById("waveIndicator");
+    const statusText = document.getElementById("statusText");
+    const shieldText = document.getElementById("shieldText");
+    const scamBanner = document.getElementById("scamBanner");
+    const scamBannerText = document.getElementById("scamBannerText");
+    const scamDismiss = document.getElementById("scamDismiss");
+    const chatFeed = document.getElementById("chatFeed");
+    const emptyChat = document.getElementById("emptyChat");
+    const printBtn = document.getElementById("printBtn");
+
+    const slipToken = document.getElementById("slipToken");
+    const slipCounter = document.getElementById("slipCounter");
+    const slipVisitor = document.getElementById("slipVisitor");
+    const slipSummary = document.getElementById("slipSummary");
+    const slipDocs = document.getElementById("slipDocs");
+    const slipMeta = document.getElementById("slipMeta");
+
+    let selectedLanguage = "Hinglish";
+    let currentStatus = "idle";
+    let piiShieldTriggers = 0;
+
+    // Track active streaming bubbles per speaker until turn_complete
+    const activeBubbles = {
+      visitor: null,
+      assistant: null,
+    };
+
+    document.querySelectorAll(".lang-pill").forEach((pill) => {
+      pill.addEventListener("click", () => {
+        document.querySelectorAll(".lang-pill").forEach((p) => p.classList.remove("active"));
+        pill.classList.add("active");
+        selectedLanguage = pill.dataset.lang;
+      });
+    });
+
+    scamDismiss.addEventListener("click", () => {
+      scamBanner.classList.remove("visible");
+    });
+
+    printBtn.addEventListener("click", () => {
+      window.print();
+    });
+
+    function updateShieldBadge(triggerCount) {
+      if (typeof triggerCount === "number") {
+        piiShieldTriggers = triggerCount;
+      }
+      if (piiShieldTriggers === 0) {
+        shieldText.textContent = "0 PII Leaks | OTP Shield Active";
+      } else {
+        shieldText.textContent = `0 PII Leaks (${piiShieldTriggers} Masked) | OTP Shield Active`;
+      }
+    }
+
+    function setUIStatus(status, message) {
+      currentStatus = status;
+      statusText.textContent = message || status;
+      waveIndicator.className = "wave-indicator " + status;
+
+      if (status === "active") {
+        sessionBtn.disabled = false;
+        sessionBtn.classList.add("running");
+        sessionBtnIcon.textContent = "⏹";
+        sessionBtnLabel.textContent = "Stop";
+      } else if (status === "connecting" || status === "stopping") {
+        sessionBtn.disabled = true;
+        sessionBtn.classList.toggle("running", status === "stopping");
+        sessionBtnIcon.textContent = "⏳";
+        sessionBtnLabel.textContent = status === "connecting" ? "Connecting…" : "Stopping…";
+      } else {
+        sessionBtn.disabled = false;
+        sessionBtn.classList.remove("running");
+        sessionBtnIcon.textContent = "🎤";
+        sessionBtnLabel.textContent = "Bolna Shuru Karein (Start Session)";
+      }
+    }
+
+    sessionBtn.addEventListener("click", async () => {
+      const isRunning = currentStatus === "active" || currentStatus === "connecting";
+      try {
+        if (isRunning) {
+          setUIStatus("stopping", "Stopping voice session…");
+          await fetch("/api/stop", { method: "POST" });
+        } else {
+          setUIStatus("connecting", `Starting session in ${selectedLanguage}…`);
+          await fetch("/api/start", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ language: selectedLanguage }),
+          });
+        }
+      } catch (err) {
+        setUIStatus("error", "Could not reach local server.");
+      }
+    });
+
+    function upsertTranscript(speaker, text, masked, turnComplete) {
+      if (emptyChat) {
+        emptyChat.style.display = "none";
+      }
+
+      const role = speaker === "visitor" ? "visitor" : "assistant";
+      let bubble = activeBubbles[role];
+
+      if (!bubble) {
+        bubble = document.createElement("div");
+        bubble.className = `bubble ${role}`;
+
+        const label = document.createElement("div");
+        label.className = "bubble-label";
+        label.textContent = role === "visitor" ? "[Visitor]" : "[ShaktiSaathi]";
+
+        const body = document.createElement("div");
+        body.className = "bubble-text";
+
+        bubble.appendChild(label);
+        bubble.appendChild(body);
+        chatFeed.appendChild(bubble);
+        activeBubbles[role] = bubble;
+      }
+
+      bubble.querySelector(".bubble-text").textContent = text;
+      const labelEl = bubble.querySelector(".bubble-label");
+      const existingTag = labelEl.querySelector(".mask-tag");
+
+      if (masked) {
+        bubble.classList.add("masked");
+        if (!existingTag) {
+          const tag = document.createElement("span");
+          tag.className = "mask-tag";
+          tag.textContent = "Protected";
+          labelEl.appendChild(tag);
+        }
+      }
+
+      if (turnComplete) {
+        activeBubbles[role] = null;
+      }
+
+      chatFeed.scrollTop = chatFeed.scrollHeight;
+    }
+
+    function renderSlip(slip) {
+      if (!slip) return;
+      slipToken.textContent = slip.token ? `Token #${slip.token}` : "Token #B-104";
+      slipCounter.textContent = slip.counter || "Help Desk";
+      slipVisitor.textContent = slip.visitor_name || "Valued Visitor";
+      slipSummary.textContent = slip.issue_summary || "General branch assistance";
+
+      const docs = Array.isArray(slip.required_documents) ? slip.required_documents : [];
+      slipDocs.innerHTML = "";
+      docs.forEach((doc) => {
+        const li = document.createElement("li");
+        li.className = "doc-item";
+
+        const check = document.createElement("span");
+        check.className = "doc-check";
+        check.setAttribute("aria-hidden", "true");
+        check.textContent = "✓";
+
+        const label = document.createElement("span");
+        label.textContent = doc;
+
+        li.appendChild(check);
+        li.appendChild(label);
+        slipDocs.appendChild(li);
+      });
+
+      if (slip.generated_at) {
+        const dt = new Date(slip.generated_at);
+        slipMeta.textContent = `Updated ${dt.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })} • Service: ${(slip.service_type || "").toUpperCase()}`;
+      }
+    }
+
+    function connectWebSocket() {
+      const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
+      const ws = new WebSocket(`${protocol}//${window.location.host}/ws`);
+
+      ws.onmessage = (event) => {
+        let data;
+        try {
+          data = JSON.parse(event.data);
+        } catch {
+          return;
+        }
+
+        if (data.type === "status") {
+          setUIStatus(data.status, data.message);
+          updateShieldBadge(data.pii_blocked_count);
+          if (data.language) {
+            selectedLanguage = data.language;
+            document.querySelectorAll(".lang-pill").forEach((pill) => {
+              pill.classList.toggle("active", pill.dataset.lang === data.language);
+            });
+          }
+        } else if (data.type === "transcript") {
+          upsertTranscript(data.speaker, data.text, data.masked, data.turn_complete);
+        } else if (data.type === "safety_alert") {
+          scamBannerText.textContent = data.warning || "Sensitive information detected and masked.";
+          scamBanner.classList.add("visible");
+          updateShieldBadge(data.pii_blocked_count);
+        } else if (data.type === "handoff_slip") {
+          renderSlip(data.data || data.slip);
+        }
+      };
+
+      ws.onclose = () => {
+        setTimeout(connectWebSocket, 1500);
+      };
+    }
+
+    connectWebSocket();
+  </script>
+</body>
+</html>

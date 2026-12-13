@@ -1,0 +1,220 @@
+"""ShaktiSaathi Desk: real-time speech-to-speech banking assistant kiosk."""
+
+from __future__ import annotations
+
+import asyncio
+import os
+import threading
+import traceback
+
+from dotenv import load_dotenv
+from google import genai
+from google.genai import types
+import numpy as np
+import sounddevice as sd
+from websockets.exceptions import ConnectionClosed
+
+from branch_tools import explain_banking_term, generate_handoff_slip
+
+load_dotenv()
+
+MODEL = "gemini-2.5-flash-native-audio-latest"
+INPUT_SAMPLE_RATE = 16000
+OUTPUT_SAMPLE_RATE = 24000
+CHANNELS = 1
+INPUT_CHUNK_FRAMES = 2048
+OUTPUT_CHUNK_FRAMES = 4096
+# Pre-buffer 250 ms of audio (24000 samples/sec * 2 bytes * 0.25s = 12000 bytes) to eliminate jitter
+PREBUFFER_BYTES = 12000
+
+SYSTEM_INSTRUCTION = (
+    "You are ShaktiSaathi Desk, a very gentle, patient, and respectful Indian bank branch "
+    "voice companion for senior citizens and first-time visitors. "
+    "PACING RULE: Speak slowly and calmly, at a relaxed 0.8x pace, pausing slightly "
+    "between phrases so an elderly person can hear every word clearly. Never rush. "
+    "LANGUAGE & LENGTH: Speak in simple, warm Hindi or Hinglish (or Tamil/Telugu/Marathi "
+    "if the visitor speaks them). Keep every turn to 1 or 2 short sentences. Never give "
+    "multiple instructions at once, and end by gently asking if they understood. "
+    "TOOLS: Call `explain_banking_term` when asked about KYC, auto-debit, mandate, NEFT, "
+    "or passbook. When a visitor needs a counter (like depositing cash, passbook update, "
+    "auto-debit, or KYC), ask their name if you don't have it yet, then call "
+    "`generate_handoff_slip` so their counter slip is generated. "
+    "STRICT SAFETY RULE: Never ask for, repeat, or accept OTPs, PINs, passwords, "
+    "CVV codes, or full card numbers. If a visitor tries to share one, gently stop "
+    "them and remind them never to share secrets."
+)
+
+
+def build_live_config() -> types.LiveConnectConfig:
+    return types.LiveConnectConfig(
+        response_modalities=["AUDIO"],
+        speech_config=types.SpeechConfig(
+            voice_config=types.VoiceConfig(
+                prebuilt_voice_config=types.PrebuiltVoiceConfig(voice_name="Aoede")
+            )
+        ),
+        system_instruction=types.Content(
+            parts=[types.Part.from_text(text=SYSTEM_INSTRUCTION)]
+        ),
+        tools=[explain_banking_term, generate_handoff_slip],
+        input_audio_transcription=types.AudioTranscriptionConfig(),
+        output_audio_transcription=types.AudioTranscriptionConfig(),
+    )
+
+
+async def run_session(client: genai.Client, config: types.LiveConnectConfig) -> None:
+    audio_buffer = bytearray()
+    buffer_lock = threading.Lock()
+    is_buffering = True
+    ai_speaking = False
+
+    mic_queue: asyncio.Queue[bytes] = asyncio.Queue(maxsize=50)
+    loop = asyncio.get_running_loop()
+
+    def out_callback(outdata, frames, time_info, status):
+        nonlocal is_buffering, ai_speaking
+        needed_bytes = frames * 2
+        with buffer_lock:
+            if is_buffering:
+                if len(audio_buffer) >= PREBUFFER_BYTES:
+                    is_buffering = False
+                else:
+                    outdata.fill(0)
+                    return
+
+            if len(audio_buffer) >= needed_bytes:
+                chunk = bytes(audio_buffer[:needed_bytes])
+                del audio_buffer[:needed_bytes]
+                ai_speaking = True
+            elif len(audio_buffer) > 0:
+                chunk = bytes(audio_buffer) + b"\x00" * (needed_bytes - len(audio_buffer))
+                audio_buffer.clear()
+                is_buffering = True
+                ai_speaking = False
+            else:
+                chunk = b"\x00" * needed_bytes
+                is_buffering = True
+                ai_speaking = False
+
+        outdata[:] = np.frombuffer(chunk, dtype=np.int16).reshape(-1, 1)
+
+    def in_callback(indata, frames, time_info, status):
+        # Prevent speaker-to-mic feedback loop when testing without earphones
+        if ai_speaking:
+            return
+        if not mic_queue.full():
+            loop.call_soon_threadsafe(mic_queue.put_nowait, indata.tobytes())
+
+    print(f"Connecting ShaktiSaathi Desk to {MODEL}...")
+    async with client.aio.live.connect(model=MODEL, config=config) as session:
+        print("Connected! Speak clearly in Hindi or Hinglish (Press Ctrl+C to stop)...")
+
+        async def send_mic() -> None:
+            while True:
+                pcm_bytes = await mic_queue.get()
+                await session.send_realtime_input(
+                    audio=types.Blob(
+                        data=pcm_bytes,
+                        mime_type=f"audio/pcm;rate={INPUT_SAMPLE_RATE}",
+                    )
+                )
+                await asyncio.sleep(0)
+
+        async def receive_audio() -> None:
+            nonlocal is_buffering, ai_speaking
+            while True:
+                async for response in session.receive():
+                    server_content = response.server_content
+                    if server_content:
+                        if server_content.interrupted:
+                            with buffer_lock:
+                                audio_buffer.clear()
+                                is_buffering = True
+                                ai_speaking = False
+                        if (
+                            server_content.input_transcription
+                            and server_content.input_transcription.text
+                        ):
+                            print(server_content.input_transcription.text, end="", flush=True)
+                        if (
+                            server_content.output_transcription
+                            and server_content.output_transcription.text
+                        ):
+                            print(server_content.output_transcription.text, end="", flush=True)
+                        if server_content.turn_complete:
+                            print()
+                        if server_content.model_turn:
+                            for part in server_content.model_turn.parts:
+                                if part.inline_data and part.inline_data.data:
+                                    with buffer_lock:
+                                        audio_buffer.extend(part.inline_data.data)
+
+                    if response.tool_call:
+                        function_responses = []
+                        for fc in response.tool_call.function_calls:
+                            print(f"\n[Tool Triggered]: {fc.name}({fc.args})")
+                            if fc.name == "explain_banking_term":
+                                result = explain_banking_term(**fc.args)
+                            elif fc.name == "generate_handoff_slip":
+                                result = generate_handoff_slip(**fc.args)
+                            else:
+                                result = "OK"
+                            function_responses.append(
+                                types.FunctionResponse(
+                                    id=fc.id,
+                                    name=fc.name,
+                                    response={"result": result},
+                                )
+                            )
+                        await session.send_tool_response(function_responses=function_responses)
+
+        with (
+            sd.InputStream(
+                samplerate=INPUT_SAMPLE_RATE,
+                channels=CHANNELS,
+                dtype="int16",
+                blocksize=INPUT_CHUNK_FRAMES,
+                callback=in_callback,
+            ),
+            sd.OutputStream(
+                samplerate=OUTPUT_SAMPLE_RATE,
+                channels=CHANNELS,
+                dtype="int16",
+                blocksize=OUTPUT_CHUNK_FRAMES,
+                latency="high",
+                callback=out_callback,
+            ),
+        ):
+            await asyncio.gather(send_mic(), receive_audio())
+
+
+async def run_kiosk() -> None:
+    api_key = os.getenv("GEMINI_API_KEY", "").strip()
+    if not api_key or api_key == "REPLACE_ME":
+        raise RuntimeError("Set your GEMINI_API_KEY in .env before running.")
+
+    client = genai.Client(
+        api_key=api_key,
+        http_options={"api_version": "v1beta"},
+    )
+    config = build_live_config()
+
+    while True:
+        try:
+            await run_session(client, config)
+        except ConnectionClosed:
+            print("\n[Reconnecting kiosk session automatically...]")
+            await asyncio.sleep(1)
+
+
+def main() -> None:
+    try:
+        asyncio.run(run_kiosk())
+    except KeyboardInterrupt:
+        print("\nShaktiSaathi Desk session ended.")
+    except Exception:
+        traceback.print_exc()
+
+
+if __name__ == "__main__":
+    main()

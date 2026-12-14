@@ -7,22 +7,55 @@ import re
 MASK_TOKEN = "XXXX-XXXX"
 
 # Order matters: match longest digit groups first so card/Aadhaar numbers
-# are masked as a single token rather than partially matched as OTPs.
+# are masked as a single token rather than partially matched as short numbers.
 _CARD_PATTERN = re.compile(
     r"(?<!\d)(?:\d[ -]?){12,15}\d(?!\d)"
 )
 _AADHAAR_PATTERN = re.compile(
     r"(?<!\d)\d{4}[ -]?\d{4}[ -]?\d{4}(?!\d)"
 )
-_OTP_PATTERN = re.compile(
-    r"(?<!\d)\d{4,6}(?!\d)"
+_SHORT_SECRET_NUMBER_PATTERN = re.compile(
+    r"(?<!\d)\d{4,8}(?!\d)"
 )
 
 _SENSITIVE_LATIN_PATTERN = re.compile(
-    r"\b(?:otp|pin|cvv|password)\b",
+    r"(?<![a-zA-Z])(?:"
+    r"o\.?\s*t\.?\s*p\.?"
+    r"|one[- ]time[- ]password"
+    r"|pin[- ]?code|atm[- ]?pin|upi[- ]?pin|m[- ]?pin|t[- ]?pin|p\.?\s*i\.?\s*n\.?|pin"
+    r"|c\.?\s*v\.?\s*v\.?2?"
+    r"|pa+s+w+o+r+d|pass[- ]?code|pass[- ]?word"
+    r"|secret[- ]?code|security[- ]?code|verification[- ]?code"
+    r")(?![a-zA-Z])",
     re.IGNORECASE,
 )
-_SENSITIVE_HINDI_KEYWORDS = ("ओटीपी", "पिन", "पासवर्ड")
+
+_SENSITIVE_HINDI_KEYWORDS = (
+    "ओटीपी",
+    "ओ.टी.पी",
+    "पिन",
+    "एटीएम पिन",
+    "यूपीआई पिन",
+    "एमपिन",
+    "पासवर्ड",
+    "पासकोड",
+    "सीवीवी",
+    "सी.वी.वी",
+    "गुप्त कोड",
+    "गुप्त नंबर",
+)
+
+_SPOKEN_DIGIT_WORDS = (
+    "zero|one|two|three|four|five|six|seven|eight|nine|"
+    "shunya|ek|do|teen|char|paanch|panch|chhe|che|saat|aath|nau"
+)
+_SPOKEN_SECRET_PATTERN = re.compile(
+    rf"(?<![a-zA-Z])(?:{_SPOKEN_DIGIT_WORDS})(?:[\s,-]+(?:{_SPOKEN_DIGIT_WORDS})){{3,7}}(?![a-zA-Z])",
+    re.IGNORECASE,
+)
+
+_CONTEXT_WINDOW_WORDS = 5
+_WORD_TOKEN_PATTERN = re.compile(r"[^\s,;:!?()\[\]{}\"']+")
 
 pii_masked_count: int = 0
 scam_alerts_count: int = 0
@@ -41,6 +74,21 @@ def reset_counters() -> None:
     global pii_masked_count, scam_alerts_count
     pii_masked_count = 0
     scam_alerts_count = 0
+
+
+def _has_sensitive_keyword(text: str) -> bool:
+    if _SENSITIVE_LATIN_PATTERN.search(text):
+        return True
+    return any(kw in text for kw in _SENSITIVE_HINDI_KEYWORDS)
+
+
+def _keyword_near_span(text: str, start: int, end: int, window_words: int = _CONTEXT_WINDOW_WORDS) -> bool:
+    """Return True if a sensitive keyword appears within `window_words` before or after [start:end]."""
+    before_tokens = _WORD_TOKEN_PATTERN.findall(text[:start])
+    after_tokens = _WORD_TOKEN_PATTERN.findall(text[end:])
+    before_window = " ".join(before_tokens[-window_words:])
+    after_window = " ".join(after_tokens[:window_words])
+    return _has_sensitive_keyword(before_window) or _has_sensitive_keyword(after_window)
 
 
 def sanitize_transcript(
@@ -65,18 +113,22 @@ def sanitize_transcript(
     masked = text
     pii_found = False
 
-    def _mask(pattern: re.Pattern[str], value: str) -> tuple[str, bool]:
-        replaced, count = pattern.subn(MASK_TOKEN, value)
-        return replaced, count > 0
-
-    for pattern in (_CARD_PATTERN, _AADHAAR_PATTERN, _OTP_PATTERN):
-        masked, matched = _mask(pattern, masked)
-        if matched:
+    for pattern in (_CARD_PATTERN, _AADHAAR_PATTERN):
+        masked, count = pattern.subn(MASK_TOKEN, masked)
+        if count > 0:
             pii_found = True
 
-    keyword_found = bool(_SENSITIVE_LATIN_PATTERN.search(text)) or any(
-        kw in text for kw in _SENSITIVE_HINDI_KEYWORDS
-    )
+    def _replace_short_if_contextual(match: re.Match[str]) -> str:
+        nonlocal pii_found
+        if _keyword_near_span(masked, match.start(), match.end()):
+            pii_found = True
+            return MASK_TOKEN
+        return match.group(0)
+
+    masked = _SHORT_SECRET_NUMBER_PATTERN.sub(_replace_short_if_contextual, masked)
+    masked = _SPOKEN_SECRET_PATTERN.sub(_replace_short_if_contextual, masked)
+
+    keyword_found = _has_sensitive_keyword(text)
 
     if not pii_found and not keyword_found:
         return masked, False, ""

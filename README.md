@@ -1,0 +1,89 @@
+# ShaktiSaathi Desk — SaralBranch Voice
+
+A gentle, senior-friendly voice banking kiosk powered by **FastAPI** and **Gemini Live** (`gemini-2.5-flash-native-audio-latest`), with local PII/OTP masking, scam alerts, ambient noise adaptation, and printable counter handoff slips.
+
+## Supported Languages
+- **Hindi** (`हिंदी`)
+- **Hinglish** (default)
+- **English**
+
+## Requirements
+- **Python 3.10+** (tested on Python 3.14; works on Python 3.10 through 3.14)
+- A working microphone and speaker/headphones (PortAudio / `sounddevice`)
+- A Google Gemini API key (`GEMINI_API_KEY`)
+
+## Setup
+
+1. **Create and activate a virtual environment**
+   ```bash
+   python3 -m venv venv
+   source venv/bin/activate   # macOS / Linux
+   # On Windows (PowerShell): venv\Scripts\Activate.ps1
+   ```
+
+2. **Install dependencies**
+   ```bash
+   pip install -r requirements.txt
+   ```
+   For running tests:
+   ```bash
+   pip install -r requirements-dev.txt
+   ```
+
+3. **Configure environment variables**
+   ```bash
+   cp .env.example .env
+   ```
+   Edit `.env` and set `GEMINI_API_KEY=your_actual_key`.
+   Optional settings in `.env`:
+   - `ALLOWED_ORIGINS`: comma-separated extra origins if needed (default empty; `localhost` and `127.0.0.1` on the served port are always allowed)
+   - `KIOSK_ADMIN_TOKEN`: optional secret token required on `POST /api/start` and `POST /api/stop`
+   - `KIOSK_IDLE_TIMEOUT_SECONDS`: idle reset timeout in seconds (default `90`)
+
+## Microphone Permissions
+- **macOS**: *System Settings → Privacy & Security → Microphone* — allow your terminal app (Terminal / iTerm2 / VS Code).
+- **Windows**: *Settings → Privacy & security → Microphone* — enable *Microphone access* and *Let desktop apps access your microphone*.
+- **Linux**: Ensure PortAudio (`libportaudio2`) is installed and your user is in the `audio` group or PulseAudio/PipeWire is running.
+
+## Running the Kiosk
+
+Start the local server (bound to `127.0.0.1` by default for kiosk security):
+```bash
+uvicorn server:app --host 127.0.0.1 --port 8000
+```
+Then open `http://127.0.0.1:8000` in your browser.
+
+> To expose on a local branch network (only if required), pass `--host 0.0.0.0` and add the kiosk URL to `ALLOWED_ORIGINS` in `.env`.
+
+## Running Tests
+```bash
+pytest
+```
+
+## 2-Minute Demo Script
+1. **Start & Language**: Open `http://127.0.0.1:8000`, keep **Hinglish** (or switch to **Hindi** / **English**), and click **Bolna Shuru Karein (Start Session)**.
+2. **Banking Term Explanation**: Ask *"FD aur RD mein kya farak hai?"* — ShaktiSaathi replies slowly in 1–2 short sentences using `explain_banking_term`.
+3. **OTP/PII Safety Shield**: Say *"Mera OTP 4821 hai"* — notice the transcript immediately masks `4821` to `XXXX-XXXX`, triggers the red **Safety Alert** banner, and increments the **OTP Shield** counter. Mentioning *"5000 rupaye jama karne hain"* does **not** trigger a false positive.
+4. **Counter Handoff Slip**: Say *"Mujhe apna date of birth change karwana hai, mera naam Asha hai"* — the right-hand **Warm Desk Briefing Slip** updates with a daily token (`B-001`), **Counter 4**, and the DOB-change document checklist.
+5. **Print & New Visitor**: Click **Print Slip** to preview the 80mm thermal receipt layout, then click **New Visitor** to reset the kiosk for the next customer.
+
+## Folder Structure
+```
+saralbranch-voice/
+├── server.py            # FastAPI server, WebSocket bridge, Origin/auth guards, session lifecycle
+├── voice_kiosk.py       # Gemini Live system instruction & CLI audio constants
+├── branch_tools.py      # Service routing, banking term explanations, SQLite slip/token storage
+├── safety_guard.py      # Local PII masking & Hindi/English/Hinglish scam keyword detection
+├── static/
+│   └── index.html       # Senior-accessible kiosk UI, thermal print CSS, accessibility & idle controls
+├── tests/               # Pytest unit & API test suite
+├── requirements.txt     # Pinned runtime dependencies
+├── requirements-dev.txt # Development/test dependencies (pytest)
+├── .env.example         # Template environment configuration
+└── README.md
+```
+
+## Known Limits
+- Audio capture/playback uses `sounddevice` on the host machine running `server.py` (designed for a single-desk branch kiosk).
+- Requires an active internet connection for Gemini Live API calls (`gemini-2.5-flash-native-audio-latest`).
+- SQLite (`slips.db`) is local to the kiosk machine and intended for single-branch desk operation.

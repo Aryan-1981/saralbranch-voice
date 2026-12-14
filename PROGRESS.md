@@ -1,0 +1,27 @@
+# ShaktiSaathi Desk — SaralBranch Voice Progress
+
+## Language Scope
+- [x] Remove Marathi/Tamil/Telugu support; restrict to Hindi, English, Hinglish only — Removed Marathi/Tamil/Telugu from `server.py`, `voice_kiosk.py`, and `static/index.html`, keeping Hindi, Hinglish, and English.
+
+## Bug Fixes
+- [x] B1: Fix PII filter false positives in `safety_guard.py` — Short 4–8 digit numbers (and spoken digit sequences) are only masked when an OTP/PIN/CVV/password keyword appears within 5 words; Aadhaar and card numbers remain always masked; normal amounts/years/dates/phone numbers are untouched.
+- [x] B2: Expand Hindi, English, Hinglish keyword list in `safety_guard.py` — Added `o.t.p`, `pin code`, `paasword`, `सीवीवी`, `गुप्त कोड`, and related Hindi/English/Hinglish variants.
+- [x] B3: Generate daily-resetting persisted token numbers (`B-001`, `B-002`, ...) and remove hardcoded `B-104` — Stored daily token counter in `slips.db` (`token_counters` table) in `branch_tools.py` and replaced hardcoded `B-104` with `—` in `static/index.html`.
+- [x] B4: Replace `latest_handoff_slip.json` with SQLite `slips.db`, per-session latest slip, `.gitignore`, `GET /api/slips/latest` — Added `slips.db` persistence and `get_latest_slip` in `branch_tools.py`, per-session `session_id` and `GET /api/slips/latest` in `server.py`, updated `.gitignore`, and ran `git rm --cached latest_handoff_slip.json`.
+- [x] B5: Validate language in `/api/start` and add `English` to `ALLOWED_LANGUAGES` and UI pills — Added `_normalize_language` helper in `server.py` and applied it in both `start()` and `set_language()`.
+- [x] B6: Add Origin checks for WebSocket and `POST /api/*`, bind `127.0.0.1` by default, optional `KIOSK_ADMIN_TOKEN` — Added `origin_guard_middleware`, WebSocket origin check, `KIOSK_ADMIN_TOKEN` verification on `/api/start` and `/api/stop`, and `127.0.0.1` default uvicorn bind in `server.py`.
+- [x] B7: Make slip counter names, document labels, and slip card labels language-aware (Hindi, English, Hinglish) — Added localized counter and document mappings in `branch_tools.py` and `SLIP_I18N` slip card labels in `static/index.html`.
+
+## Features
+- [x] F1: Add more services and issue-specific routing + banking term explanations + update `SYSTEM_INSTRUCTION` — Added loan-enquiry, cheque-book, account-opening, lost-card-or-passbook, address-change, dob-name-change, fd-rd, general-enquiry, aliases, and FD/RD/IFSC/cheque explanations in `branch_tools.py`, and updated `SYSTEM_INSTRUCTION` in `voice_kiosk.py`.
+- [x] F2: Create `README.md` — Added `README.md` with Python 3.10+ setup, venv/pip instructions, `.env.example`, mic permissions, run command, 2-min demo script, folder structure, supported languages, and known limits.
+- [x] F3: Create `.env.example` and add startup/start checks for `GEMINI_API_KEY` and input audio device — Created `.env.example` and added `check_kiosk_readiness()` in `server.py` (used on FastAPI lifespan startup and in `/api/start`).
+- [x] F4: Add `requirements-dev.txt` with `pytest` and create `tests/` suite — Added `requirements-dev.txt` and `tests/test_safety_guard.py`, `tests/test_branch_tools.py`, `tests/test_server.py`; 31 tests passing.
+- [x] F5: Pin versions in `requirements.txt` (Python 3.10+ compatible), add `.python-version`, verify `venv/` gitignored — Pinned all 7 runtime packages in `requirements.txt`, added `.python-version` (`3.10`), and verified `venv/` is gitignored.
+- [x] F6: Add 80mm thermal-printer `@media print` layout in `static/index.html` — Updated `@media print` CSS for 80mm monospace thermal receipt formatting with large token, counter, checklist, and timestamp.
+- [x] F7: Kiosk hardening: idle timeout with 10s warning, New Visitor button, fullscreen toggle, kiosk mode — Added `/api/reset` in `server.py` and idle timeout modal (10s warning), New Visitor reset, Fullscreen toggle, and Kiosk Lock mode in `static/index.html`.
+- [x] F8: Fallbacks and bilingual error messages in UI + server-side logging — Added server-side exception logging and Hindi/English error messages in `server.py`, plus visible WebSocket reconnecting state and friendly fetch error handling in `static/index.html`.
+- [x] F9: Accessibility for seniors: text size (A / A+ / A++), high-contrast, 48px+ tap targets, focus states, aria labels, localStorage persistence, WCAG AA — Added A/A+/A++ font scale, high-contrast theme, 48px+ tap targets, `:focus-visible` outlines, ARIA labels, Devanagari fonts, and `try/catch` `localStorage` persistence in `static/index.html`.
+
+## Finish
+- [x] Run full test suite and verify `uvicorn server:app` boots cleanly — 31/31 pytest tests passed (`0.40s`) and `uvicorn server:app --host 127.0.0.1 --port 8000` booted and served `GET /` and `GET /api/slips/latest` with HTTP 200.

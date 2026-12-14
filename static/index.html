@@ -38,7 +38,7 @@
 
     body {
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans Devanagari",
-        "Noto Sans Tamil", Roboto, Helvetica, Arial, sans-serif;
+        "Kohinoor Devanagari", "Mangal", Roboto, Helvetica, Arial, sans-serif;
       background:
         radial-gradient(circle at 12% 10%, rgba(15, 118, 110, 0.09), transparent 36%),
         radial-gradient(circle at 88% 12%, rgba(29, 78, 216, 0.08), transparent 34%),
@@ -130,7 +130,8 @@
       color: var(--text-muted);
       font-size: 1rem;
       font-weight: 600;
-      padding: 8px 16px;
+      min-height: 48px;
+      padding: 8px 18px;
       border-radius: 999px;
       cursor: pointer;
       transition: all 0.2s ease;
@@ -222,6 +223,7 @@
     .btn-session {
       border: none;
       border-radius: 16px;
+      min-height: 56px;
       padding: 16px 28px;
       font-size: 1.15rem;
       font-weight: 800;
@@ -342,7 +344,8 @@
       background: #FFFFFF;
       color: var(--danger);
       border-radius: 10px;
-      padding: 6px 12px;
+      min-height: 48px;
+      padding: 8px 16px;
       font-size: 0.92rem;
       font-weight: 700;
       cursor: pointer;
@@ -587,6 +590,7 @@
       background: #FFFFFF;
       color: var(--primary);
       border-radius: 14px;
+      min-height: 52px;
       padding: 14px 20px;
       font-size: 1.1rem;
       font-weight: 800;
@@ -740,32 +744,270 @@
       }
     }
 
-    /* Print only the counter slip */
+    html[data-font-scale="normal"] {
+      font-size: 16px;
+    }
+
+    html[data-font-scale="large"] {
+      font-size: 19px;
+    }
+
+    html[data-font-scale="xlarge"] {
+      font-size: 22px;
+    }
+
+    body.high-contrast {
+      --bg: #FFFFFF;
+      --surface: #FFFFFF;
+      --surface-strong: #FFFFFF;
+      --border: #000000;
+      --text: #000000;
+      --text-muted: #111827;
+      --primary: #004D40;
+      --primary-hover: #00332A;
+      --primary-soft: #E0F2F1;
+      --danger: #991B1B;
+      --danger-bg: #FEF2F2;
+      --danger-border: #991B1B;
+      --success: #064E3B;
+      --success-bg: #ECFDF5;
+      --success-border: #064E3B;
+      --amber: #78350F;
+      --amber-bg: #FFFBEB;
+      --amber-border: #78350F;
+      background: #FFFFFF;
+    }
+
+    body.high-contrast .card,
+    body.high-contrast .header,
+    body.high-contrast .slip-card,
+    body.high-contrast .telemetry-drawer,
+    body.high-contrast .bubble {
+      border-width: 2px;
+      border-color: #000000;
+      box-shadow: none;
+    }
+
+    body.high-contrast .bubble.visitor {
+      background: #FFFFFF;
+      color: #000000;
+    }
+
+    body.high-contrast .slip-top {
+      background: #004D40;
+    }
+
+    button:focus-visible,
+    [tabindex]:focus-visible {
+      outline: 3px solid #1D4ED8;
+      outline-offset: 2px;
+    }
+
+    body.high-contrast button:focus-visible,
+    body.high-contrast [tabindex]:focus-visible {
+      outline: 3px solid #000000;
+    }
+
+    .a11y-group {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      background: rgba(241, 245, 249, 0.9);
+      padding: 4px;
+      border-radius: 14px;
+      border: 1px solid var(--border);
+    }
+
+    .a11y-btn {
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--text);
+      border-radius: 10px;
+      min-width: 48px;
+      min-height: 48px;
+      padding: 0 10px;
+      font-size: 1rem;
+      font-weight: 800;
+      cursor: pointer;
+    }
+
+    .a11y-btn.active {
+      background: var(--primary);
+      color: #FFFFFF;
+    }
+
+    body.kiosk-locked {
+      -webkit-user-select: none;
+      user-select: none;
+    }
+
+    .kiosk-toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .btn-tool {
+      border: 1px solid var(--border);
+      background: var(--surface-strong);
+      color: var(--text);
+      border-radius: 12px;
+      padding: 8px 14px;
+      min-height: 48px;
+      font-size: 0.92rem;
+      font-weight: 700;
+      cursor: pointer;
+      transition: background 0.15s ease, border-color 0.15s ease;
+    }
+
+    .btn-tool:hover {
+      background: #FFFFFF;
+      border-color: var(--primary);
+    }
+
+    .btn-tool.active {
+      background: var(--primary);
+      color: #FFFFFF;
+      border-color: var(--primary);
+    }
+
+    .idle-modal {
+      position: fixed;
+      inset: 0;
+      background: rgba(15, 23, 42, 0.55);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      z-index: 1000;
+      padding: 20px;
+    }
+
+    .idle-modal.visible {
+      display: flex;
+    }
+
+    .idle-modal-card {
+      background: #FFFFFF;
+      color: var(--text);
+      border-radius: var(--radius-lg);
+      padding: 28px;
+      max-width: 440px;
+      width: 100%;
+      box-shadow: 0 24px 60px rgba(15, 23, 42, 0.25);
+      text-align: center;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .idle-modal-title {
+      font-size: 1.45rem;
+      font-weight: 800;
+    }
+
+    .idle-modal-text {
+      font-size: 1.08rem;
+      color: var(--text-muted);
+    }
+
+    /* Print only the counter slip in 80mm thermal receipt layout */
     @media print {
+      @page {
+        size: 80mm auto;
+        margin: 4mm;
+      }
       body {
-        background: #FFFFFF;
-        padding: 0;
+        background: #FFFFFF !important;
+        color: #000000 !important;
+        padding: 0 !important;
+        font-family: "Courier New", Courier, monospace !important;
       }
       .header,
       .left-panel,
       .right-panel-header,
       .telemetry-drawer,
-      .btn-print {
+      .btn-print,
+      .idle-modal,
+      .kiosk-toolbar {
         display: none !important;
       }
       .workspace {
-        display: block;
+        display: block !important;
       }
       .right-panel {
-        border: none;
-        box-shadow: none;
-        padding: 0;
-        background: #FFFFFF;
+        border: none !important;
+        box-shadow: none !important;
+        padding: 0 !important;
+        background: #FFFFFF !important;
       }
       .slip-card {
-        box-shadow: none;
-        max-width: 480px;
-        margin: 24px auto;
+        box-shadow: none !important;
+        width: 80mm !important;
+        max-width: 80mm !important;
+        margin: 0 auto !important;
+        border: 1px dashed #000000 !important;
+        border-radius: 0 !important;
+        font-family: "Courier New", Courier, monospace !important;
+        color: #000000 !important;
+        background: #FFFFFF !important;
+      }
+      .slip-top {
+        background: #FFFFFF !important;
+        color: #000000 !important;
+        border-bottom: 1px dashed #000000 !important;
+        padding: 10px !important;
+        flex-direction: column !important;
+        align-items: flex-start !important;
+        gap: 6px !important;
+      }
+      .slip-bank {
+        font-size: 0.78rem !important;
+        color: #000000 !important;
+      }
+      .slip-token {
+        font-size: 2.1rem !important;
+        font-weight: 900 !important;
+        color: #000000 !important;
+      }
+      .counter-badge {
+        background: #FFFFFF !important;
+        color: #000000 !important;
+        border: 1px solid #000000 !important;
+        border-radius: 0 !important;
+        padding: 4px 10px !important;
+        font-size: 1rem !important;
+      }
+      .slip-body {
+        padding: 10px !important;
+        gap: 10px !important;
+      }
+      .slip-field-label,
+      .slip-field-value,
+      .slip-summary,
+      .doc-item,
+      .safety-reminder,
+      .slip-meta {
+        color: #000000 !important;
+        background: #FFFFFF !important;
+        border-color: #000000 !important;
+        font-size: 0.85rem !important;
+      }
+      .doc-item {
+        padding: 4px 6px !important;
+        border-radius: 0 !important;
+      }
+      .doc-check {
+        background: #FFFFFF !important;
+        color: #000000 !important;
+        border: 1px solid #000000 !important;
+        border-radius: 0 !important;
+        width: 18px !important;
+        height: 18px !important;
+      }
+      .slip-perforation {
+        border-top: 1px dashed #000000 !important;
+        margin: 0 -10px !important;
       }
     }
   </style>
@@ -785,13 +1027,32 @@
         <div class="lang-pills" role="group" aria-label="Preferred language">
           <button class="lang-pill" data-lang="Hindi">हिंदी</button>
           <button class="lang-pill active" data-lang="Hinglish">Hinglish</button>
-          <button class="lang-pill" data-lang="Marathi">मराठी</button>
-          <button class="lang-pill" data-lang="Tamil">தமிழ்</button>
+          <button class="lang-pill" data-lang="English">English</button>
         </div>
 
         <div class="shield-badge" id="shieldBadge" aria-live="polite">
           <span class="shield-dot" aria-hidden="true"></span>
           <span id="shieldText">0 PII Leaks | OTP Shield Active</span>
+        </div>
+
+        <div class="kiosk-toolbar" role="group" aria-label="Accessibility and kiosk controls">
+          <div class="a11y-group" role="group" aria-label="Text size">
+            <button class="a11y-btn active" data-scale="normal" type="button" aria-label="Normal text size" aria-pressed="true">A</button>
+            <button class="a11y-btn" data-scale="large" type="button" aria-label="Large text size" aria-pressed="false">A+</button>
+            <button class="a11y-btn" data-scale="xlarge" type="button" aria-label="Extra large text size" aria-pressed="false">A++</button>
+          </div>
+          <button class="btn-tool" id="contrastBtn" type="button" aria-pressed="false" aria-label="Toggle high contrast mode">
+            ◐ Contrast
+          </button>
+          <button class="btn-tool" id="newVisitorBtn" type="button" aria-label="Reset for new visitor" title="Reset for next visitor">
+            🔄 New Visitor
+          </button>
+          <button class="btn-tool" id="fullscreenBtn" type="button" aria-label="Toggle fullscreen mode" title="Toggle fullscreen">
+            ⛶ Fullscreen
+          </button>
+          <button class="btn-tool" id="kioskModeBtn" type="button" aria-pressed="false" aria-label="Toggle kiosk lock mode" title="Toggle kiosk lock (disables right-click &amp; selection)">
+            🔒 Kiosk Lock
+          </button>
         </div>
       </div>
     </header>
@@ -854,20 +1115,20 @@
         <article class="slip-card" id="slipCard">
           <div class="slip-top">
             <div>
-              <div class="slip-bank">SaralBranch Priority Token</div>
-              <div class="slip-token" id="slipToken">Token #B-104</div>
+              <div class="slip-bank" id="slipBankLabel">SaralBranch Priority Token</div>
+              <div class="slip-token" id="slipToken">—</div>
             </div>
             <div class="counter-badge" id="slipCounter">Counter 1</div>
           </div>
 
           <div class="slip-body">
             <div>
-              <div class="slip-field-label">Visitor Name</div>
+              <div class="slip-field-label" id="slipVisitorLabel">Visitor Name</div>
               <div class="slip-field-value" id="slipVisitor">Waiting for visitor details…</div>
             </div>
 
             <div>
-              <div class="slip-field-label">Issue Summary</div>
+              <div class="slip-field-label" id="slipSummaryLabel">Issue Summary</div>
               <div class="slip-summary" id="slipSummary">
                 Ask ShaktiSaathi for help with Passbook, Deposit, Auto-Debit, or KYC to
                 generate your personalized briefing slip.
@@ -877,7 +1138,7 @@
             <div class="slip-perforation" aria-hidden="true"></div>
 
             <div>
-              <div class="slip-field-label">Documents Checklist</div>
+              <div class="slip-field-label" id="slipDocsLabel">Documents Checklist</div>
               <ul class="doc-list" id="slipDocs">
                 <li class="doc-item">
                   <span class="doc-check" aria-hidden="true">✓</span>
@@ -890,7 +1151,7 @@
               </ul>
             </div>
 
-            <div class="safety-reminder">
+            <div class="safety-reminder" id="slipSafetyReminder">
               <strong>Safety Reminder:</strong> Bank staff will never ask for your OTP, ATM PIN,
               CVV, or password. Show only this slip and required documents at the counter.
             </div>
@@ -945,6 +1206,18 @@
     </section>
   </div>
 
+  <div class="idle-modal" id="idleModal" role="dialog" aria-modal="true" aria-labelledby="idleModalTitle">
+    <div class="idle-modal-card">
+      <h2 class="idle-modal-title" id="idleModalTitle">Are you still there? / क्या आप अभी भी यहाँ हैं?</h2>
+      <p class="idle-modal-text" id="idleModalText">
+        Session will reset for the next visitor in <strong id="idleCountdown">10</strong> seconds.
+      </p>
+      <button class="btn-session" id="idleContinueBtn" type="button">
+        Yes, Continue / हाँ, जारी रखें
+      </button>
+    </div>
+  </div>
+
   <script>
     const sessionBtn = document.getElementById("sessionBtn");
     const sessionBtnIcon = document.getElementById("sessionBtnIcon");
@@ -966,15 +1239,69 @@
     const telGuardrails = document.getElementById("telGuardrails");
 
     const slipToken = document.getElementById("slipToken");
+    const slipBankLabel = document.getElementById("slipBankLabel");
     const slipCounter = document.getElementById("slipCounter");
+    const slipVisitorLabel = document.getElementById("slipVisitorLabel");
     const slipVisitor = document.getElementById("slipVisitor");
+    const slipSummaryLabel = document.getElementById("slipSummaryLabel");
     const slipSummary = document.getElementById("slipSummary");
+    const slipDocsLabel = document.getElementById("slipDocsLabel");
     const slipDocs = document.getElementById("slipDocs");
+    const slipSafetyReminder = document.getElementById("slipSafetyReminder");
     const slipMeta = document.getElementById("slipMeta");
+
+    const SLIP_I18N = {
+      Hindi: {
+        bank: "सरलब्रांच प्राथमिकता टोकन",
+        visitor: "ग्राहक का नाम",
+        summary: "समस्या का विवरण",
+        docs: "आवश्यक दस्तावेज़ सूची",
+        safety: "<strong>सुरक्षा सूचना:</strong> बैंक कर्मचारी कभी भी आपका OTP, ATM पिन, CVV या पासवर्ड नहीं माँगते। काउंटर पर केवल यह पर्ची और ज़रूरी कागज़ दिखाएँ।",
+        print: "🖨 पर्ची प्रिंट / सेव करें",
+      },
+      Hinglish: {
+        bank: "SaralBranch Priority Token",
+        visitor: "Visitor Name (नाम)",
+        summary: "Issue Summary (विवरण)",
+        docs: "Documents Checklist (ज़रूरी कागज़)",
+        safety: "<strong>Safety Reminder:</strong> Bank staff kabhi bhi aapka OTP, ATM PIN, CVV ya password nahi maangte. Counter par sirf yeh slip aur zaroori documents dikhayein.",
+        print: "🖨 Print / Save Slip",
+      },
+      English: {
+        bank: "SaralBranch Priority Token",
+        visitor: "Visitor Name",
+        summary: "Issue Summary",
+        docs: "Documents Checklist",
+        safety: "<strong>Safety Reminder:</strong> Bank staff will never ask for your OTP, ATM PIN, CVV, or password. Show only this slip and required documents at the counter.",
+        print: "🖨 Print Slip",
+      },
+    };
+
+    function applySlipLabels(lang) {
+      const labels = SLIP_I18N[lang] || SLIP_I18N.Hinglish;
+      slipBankLabel.textContent = labels.bank;
+      slipVisitorLabel.textContent = labels.visitor;
+      slipSummaryLabel.textContent = labels.summary;
+      slipDocsLabel.textContent = labels.docs;
+      slipSafetyReminder.innerHTML = labels.safety;
+      printBtn.textContent = labels.print;
+    }
+
+    const contrastBtn = document.getElementById("contrastBtn");
+    const newVisitorBtn = document.getElementById("newVisitorBtn");
+    const fullscreenBtn = document.getElementById("fullscreenBtn");
+    const kioskModeBtn = document.getElementById("kioskModeBtn");
+    const idleModal = document.getElementById("idleModal");
+    const idleCountdown = document.getElementById("idleCountdown");
+    const idleContinueBtn = document.getElementById("idleContinueBtn");
 
     let selectedLanguage = "Hinglish";
     let currentStatus = "idle";
     let piiShieldTriggers = 0;
+    let idleTimeoutSeconds = 90;
+    let idleWarnTimer = null;
+    let idleCountdownTimer = null;
+    let kioskLocked = false;
 
     // Track active streaming bubbles per speaker until turn_complete
     const activeBubbles = {
@@ -992,6 +1319,7 @@
       document.querySelectorAll(".lang-pill").forEach((pill) => {
         pill.classList.toggle("active", pill.dataset.lang === lang);
       });
+      applySlipLabels(lang);
     }
 
     document.querySelectorAll(".lang-pill").forEach((pill) => {
@@ -1083,17 +1411,29 @@
       try {
         if (isRunning) {
           setUIStatus("stopping", "Stopping voice session…");
-          await fetch("/api/stop", { method: "POST" });
+          const resp = await fetch("/api/stop", { method: "POST" });
+          if (!resp.ok) {
+            setUIStatus("error", "Could not stop session cleanly. (सत्र रोकने में समस्या आई।)");
+          }
         } else {
           setUIStatus("connecting", `Starting session in ${selectedLanguage}…`);
-          await fetch("/api/start", {
+          const resp = await fetch("/api/start", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ language: selectedLanguage }),
           });
+          if (!resp.ok) {
+            const errData = await resp.json().catch(() => ({}));
+            setUIStatus("error", errData.detail || "Unable to start session. (सत्र शुरू नहीं हो सका।)");
+          } else {
+            const data = await resp.json().catch(() => ({}));
+            if (data.ok === false && data.message) {
+              setUIStatus("error", data.message);
+            }
+          }
         }
       } catch (err) {
-        setUIStatus("error", "Could not reach local server.");
+        setUIStatus("error", "Could not reach kiosk server. (सर्वर से संपर्क नहीं हो पा रहा है।)");
       }
     });
 
@@ -1145,7 +1485,8 @@
 
     function renderSlip(slip) {
       if (!slip) return;
-      slipToken.textContent = slip.token ? `Token #${slip.token}` : "Token #B-104";
+      applySlipLabels(slip.language || selectedLanguage);
+      slipToken.textContent = slip.token ? `Token #${slip.token}` : "—";
       slipCounter.textContent = slip.counter || "Help Desk";
       slipVisitor.textContent = slip.visitor_name || "Valued Visitor";
       slipSummary.textContent = slip.issue_summary || "General branch assistance";
@@ -1175,9 +1516,135 @@
       }
     }
 
+    function resetLocalUI() {
+      activeBubbles.visitor = null;
+      activeBubbles.assistant = null;
+      chatFeed.querySelectorAll(".bubble").forEach((b) => b.remove());
+      if (emptyChat) {
+        emptyChat.style.display = "";
+      }
+      scamBanner.classList.remove("visible");
+      updateShieldBadge(0);
+      telLatency.textContent = "-- ms";
+      telGuardrails.textContent = "PII Masked: 0 | Scam Alerts: 0";
+      slipToken.textContent = "—";
+      slipCounter.textContent = "Counter 1";
+      slipVisitor.textContent = "Waiting for visitor details…";
+      slipSummary.textContent =
+        "Ask ShaktiSaathi for help with Passbook, Deposit, Auto-Debit, or KYC to generate your personalized briefing slip.";
+      slipDocs.innerHTML = "";
+      ["Passbook (पासबुक)", "Valid Photo ID (Aadhaar / PAN / Voter ID)"].forEach((doc) => {
+        const li = document.createElement("li");
+        li.className = "doc-item";
+        const check = document.createElement("span");
+        check.className = "doc-check";
+        check.setAttribute("aria-hidden", "true");
+        check.textContent = "✓";
+        const label = document.createElement("span");
+        label.textContent = doc;
+        li.appendChild(check);
+        li.appendChild(label);
+        slipDocs.appendChild(li);
+      });
+      slipMeta.textContent = "Ready to print for priority assistance";
+      applySlipLabels(selectedLanguage);
+    }
+
+    async function triggerVisitorReset() {
+      hideIdleWarning();
+      resetLocalUI();
+      try {
+        await fetch("/api/reset", { method: "POST" });
+      } catch {
+        // Local UI is already reset
+      }
+    }
+
+    function hideIdleWarning() {
+      idleModal.classList.remove("visible");
+      if (idleCountdownTimer) {
+        clearInterval(idleCountdownTimer);
+        idleCountdownTimer = null;
+      }
+    }
+
+    function showIdleWarning() {
+      let remaining = 10;
+      idleCountdown.textContent = String(remaining);
+      idleModal.classList.add("visible");
+      if (idleCountdownTimer) clearInterval(idleCountdownTimer);
+      idleCountdownTimer = setInterval(() => {
+        remaining -= 1;
+        idleCountdown.textContent = String(Math.max(0, remaining));
+        if (remaining <= 0) {
+          triggerVisitorReset();
+        }
+      }, 1000);
+    }
+
+    function resetIdleTimer() {
+      hideIdleWarning();
+      if (idleWarnTimer) clearTimeout(idleWarnTimer);
+      const warnAfterMs = Math.max(5000, (idleTimeoutSeconds - 10) * 1000);
+      idleWarnTimer = setTimeout(() => {
+        if (currentStatus === "active" || chatFeed.querySelector(".bubble") || slipToken.textContent !== "—") {
+          showIdleWarning();
+        } else {
+          resetIdleTimer();
+        }
+      }, warnAfterMs);
+    }
+
+    ["pointerdown", "keydown", "touchstart"].forEach((evt) => {
+      document.addEventListener(evt, () => {
+        if (!idleModal.classList.contains("visible")) {
+          resetIdleTimer();
+        }
+      }, { passive: true });
+    });
+
+    idleContinueBtn.addEventListener("click", () => {
+      resetIdleTimer();
+    });
+
+    newVisitorBtn.addEventListener("click", () => {
+      triggerVisitorReset();
+    });
+
+    fullscreenBtn.addEventListener("click", async () => {
+      try {
+        if (!document.fullscreenElement) {
+          await document.documentElement.requestFullscreen();
+        } else {
+          await document.exitFullscreen();
+        }
+      } catch {
+        // Ignore if browser blocks fullscreen
+      }
+    });
+
+    kioskModeBtn.addEventListener("click", () => {
+      kioskLocked = !kioskLocked;
+      document.body.classList.toggle("kiosk-locked", kioskLocked);
+      kioskModeBtn.classList.toggle("active", kioskLocked);
+      kioskModeBtn.setAttribute("aria-pressed", String(kioskLocked));
+    });
+
+    document.addEventListener("contextmenu", (e) => {
+      if (kioskLocked) {
+        e.preventDefault();
+      }
+    });
+
+    let wsReconnectAttempts = 0;
+
     function connectWebSocket() {
       const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
       const ws = new WebSocket(`${protocol}//${window.location.host}/ws`);
+
+      ws.onopen = () => {
+        wsReconnectAttempts = 0;
+      };
 
       ws.onmessage = (event) => {
         let data;
@@ -1188,30 +1655,89 @@
         }
 
         if (data.type === "status") {
+          if (typeof data.idle_timeout_seconds === "number") {
+            idleTimeoutSeconds = data.idle_timeout_seconds;
+          }
           setUIStatus(data.status, data.message);
           updateShieldBadge(data.pii_blocked_count);
           if (data.language) {
             highlightLanguage(data.language);
           }
+          resetIdleTimer();
+        } else if (data.type === "visitor_reset") {
+          resetLocalUI();
+          resetIdleTimer();
         } else if (data.type === "telemetry") {
           renderTelemetry(data);
         } else if (data.type === "transcript") {
           upsertTranscript(data.speaker, data.text, data.masked, data.turn_complete);
+          resetIdleTimer();
         } else if (data.type === "safety_alert") {
           scamBannerText.textContent = data.warning || "Sensitive information detected and masked.";
           scamBanner.classList.add("visible");
           updateShieldBadge(data.pii_blocked_count);
         } else if (data.type === "handoff_slip") {
           renderSlip(data.data || data.slip);
+          resetIdleTimer();
         }
       };
 
       ws.onclose = () => {
-        setTimeout(connectWebSocket, 1500);
+        wsReconnectAttempts += 1;
+        setUIStatus(
+          "connecting",
+          "Reconnecting to kiosk… (कनेक्शन टूट गया, पुनः जुड़ रहा है…)"
+        );
+        const delayMs = Math.min(5000, 1500 * wsReconnectAttempts);
+        setTimeout(connectWebSocket, delayMs);
       };
     }
 
+    function applyFontScale(scale) {
+      const valid = ["normal", "large", "xlarge"].includes(scale) ? scale : "normal";
+      document.documentElement.setAttribute("data-font-scale", valid);
+      document.querySelectorAll(".a11y-btn").forEach((btn) => {
+        const active = btn.dataset.scale === valid;
+        btn.classList.toggle("active", active);
+        btn.setAttribute("aria-pressed", String(active));
+      });
+      try {
+        localStorage.setItem("saralbranch_font_scale", valid);
+      } catch {
+        // Ignore storage errors in restricted kiosk browsers
+      }
+    }
+
+    function applyHighContrast(enabled) {
+      const isOn = Boolean(enabled);
+      document.body.classList.toggle("high-contrast", isOn);
+      contrastBtn.classList.toggle("active", isOn);
+      contrastBtn.setAttribute("aria-pressed", String(isOn));
+      try {
+        localStorage.setItem("saralbranch_high_contrast", isOn ? "1" : "0");
+      } catch {
+        // Ignore storage errors in restricted kiosk browsers
+      }
+    }
+
+    document.querySelectorAll(".a11y-btn").forEach((btn) => {
+      btn.addEventListener("click", () => applyFontScale(btn.dataset.scale));
+    });
+
+    contrastBtn.addEventListener("click", () => {
+      applyHighContrast(!document.body.classList.contains("high-contrast"));
+    });
+
+    try {
+      applyFontScale(localStorage.getItem("saralbranch_font_scale") || "normal");
+      applyHighContrast(localStorage.getItem("saralbranch_high_contrast") === "1");
+    } catch {
+      applyFontScale("normal");
+      applyHighContrast(false);
+    }
+
     connectWebSocket();
+    resetIdleTimer();
   </script>
 </body>
 </html>

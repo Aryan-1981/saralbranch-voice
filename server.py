@@ -4,16 +4,21 @@ from __future__ import annotations
 
 import asyncio
 from collections import deque
+from contextlib import asynccontextmanager
+import hmac
 import json
+import logging
 import os
 from pathlib import Path
 import threading
 import time
 from typing import Any
+from urllib.parse import urlparse
+import uuid
 
 from dotenv import load_dotenv
-from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse
+from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from google import genai
 from google.genai import types
@@ -23,11 +28,11 @@ import sounddevice as sd
 from websockets.exceptions import ConnectionClosed
 
 from branch_tools import (
-    HANDOFF_SLIP_PATH,
     explain_banking_term,
     generate_handoff_slip,
+    get_latest_slip,
 )
-from safety_guard import get_counters, sanitize_transcript
+from safety_guard import get_counters, reset_counters, sanitize_transcript
 from voice_kiosk import (
     CHANNELS,
     INPUT_CHUNK_FRAMES,
@@ -42,17 +47,132 @@ MODEL = "gemini-2.5-flash-native-audio-latest"
 
 load_dotenv()
 
+logger = logging.getLogger("saralbranch")
+if not logger.handlers:
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
+
 BASE_DIR = Path(__file__).resolve().parent
 STATIC_DIR = BASE_DIR / "static"
 
-app = FastAPI(title="ShaktiSaathi Desk — SaralBranch Voice")
+
+def _get_idle_timeout_seconds() -> int:
+    raw = os.getenv("KIOSK_IDLE_TIMEOUT_SECONDS", "90").strip()
+    try:
+        val = int(raw)
+        return max(15, val)
+    except ValueError:
+        return 90
+
+
+def check_kiosk_readiness() -> tuple[bool, str]:
+    """Verify GEMINI_API_KEY and an input audio device are available."""
+    api_key = os.getenv("GEMINI_API_KEY", "").strip()
+    if not api_key or api_key == "REPLACE_ME":
+        logger.warning("Readiness check failed: GEMINI_API_KEY is missing or REPLACE_ME.")
+        return (
+            False,
+            "API key missing: Please set GEMINI_API_KEY in .env. (कृपया .env में GEMINI_API_KEY सेट करें।)",
+        )
+    try:
+        devices = sd.query_devices()
+        if isinstance(devices, dict):
+            has_input = devices.get("max_input_channels", 0) > 0
+        else:
+            has_input = any(d.get("max_input_channels", 0) > 0 for d in devices)
+        if not has_input:
+            logger.warning("Readiness check failed: no input audio device found.")
+            return (
+                False,
+                "No microphone detected. Please connect a microphone. (माइक्रोफ़ोन नहीं मिला।)",
+            )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Readiness check failed querying audio devices: %s", exc)
+        return (
+            False,
+            "Microphone unavailable or permission denied. (माइक्रोफ़ोन उपलब्ध नहीं है या अनुमति नहीं है।)",
+        )
+    return True, "Ready to start voice session"
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    ok, msg = check_kiosk_readiness()
+    if not ok:
+        controller.status = "error"
+        controller.status_message = msg
+    yield
+
+
+app = FastAPI(title="ShaktiSaathi Desk — SaralBranch Voice", lifespan=lifespan)
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
 
 NOISE_QUIET_THRESHOLD = 450.0
 NOISE_MODERATE_THRESHOLD = 1400.0
 RMS_WINDOW_SIZE = max(1, round(INPUT_SAMPLE_RATE / INPUT_CHUNK_FRAMES))
-ALLOWED_LANGUAGES = ("Hindi", "Hinglish", "Marathi", "Tamil")
+ALLOWED_LANGUAGES = ("Hindi", "Hinglish", "English")
+
+
+def _get_allowed_origins() -> set[str]:
+    raw = os.getenv("ALLOWED_ORIGINS", "")
+    return {item.strip().rstrip("/") for item in raw.split(",") if item.strip()}
+
+
+def _extract_host_port(host_header: str | None) -> int | None:
+    if not host_header:
+        return None
+    if ":" in host_header:
+        try:
+            return int(host_header.rsplit(":", 1)[1])
+        except ValueError:
+            return None
+    return None
+
+
+def _is_allowed_origin(origin: str | None, host_header: str | None) -> bool:
+    """Validate Origin header against kiosk localhost/127.0.0.1 port and ALLOWED_ORIGINS."""
+    if origin is None:
+        return True
+    cleaned = origin.strip().rstrip("/")
+    if not cleaned:
+        return False
+    if cleaned in _get_allowed_origins():
+        return True
+
+    parsed = urlparse(cleaned)
+    if parsed.scheme not in ("http", "https"):
+        return False
+    if parsed.hostname not in ("localhost", "127.0.0.1"):
+        return False
+
+    served_port = _extract_host_port(host_header)
+    origin_port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    if served_port is not None:
+        return origin_port == served_port
+    return True
+
+
+def _verify_admin_token(request: Request) -> None:
+    """Require KIOSK_ADMIN_TOKEN if configured in environment."""
+    expected = os.getenv("KIOSK_ADMIN_TOKEN", "").strip()
+    if not expected:
+        return
+    provided = request.headers.get("x-admin-token", "").strip()
+    if not provided:
+        auth = request.headers.get("authorization", "").strip()
+        if auth.lower().startswith("bearer "):
+            provided = auth[7:].strip()
+    if not provided or not hmac.compare_digest(provided, expected):
+        raise HTTPException(status_code=401, detail="Invalid or missing admin token.")
+
+
+@app.middleware("http")
+async def origin_guard_middleware(request: Request, call_next):
+    if request.method == "POST" and request.url.path.startswith("/api/"):
+        origin = request.headers.get("origin")
+        if origin is not None and not _is_allowed_origin(origin, request.headers.get("host")):
+            return JSONResponse(status_code=403, content={"detail": "Origin not allowed."})
+    return await call_next(request)
 
 
 def classify_noise_level(rms: float) -> str:
@@ -62,6 +182,17 @@ def classify_noise_level(rms: float) -> str:
     if rms < NOISE_MODERATE_THRESHOLD:
         return "Moderate"
     return "Noisy Branch"
+
+
+def _normalize_language(language: str) -> str:
+    """Normalize and validate a kiosk language against ALLOWED_LANGUAGES."""
+    normalized = language.strip().title()
+    if normalized not in ALLOWED_LANGUAGES:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unsupported language '{language}'. Choose from: {', '.join(ALLOWED_LANGUAGES)}.",
+        )
+    return normalized
 
 
 class StartRequest(BaseModel):
@@ -117,7 +248,8 @@ class KioskSessionController:
         self.status: str = "idle"
         self.status_message: str = "Ready to start voice session"
         self.language: str = "Hinglish"
-        self.latest_slip: dict[str, Any] | None = self._load_existing_slip()
+        self.session_id: str = uuid.uuid4().hex[:12]
+        self.latest_slip: dict[str, Any] | None = get_latest_slip(self.session_id)
         self.pii_blocked_count: int = 0
         self.rms: float = 0.0
         self.noise_level: str = "Quiet"
@@ -141,12 +273,7 @@ class KioskSessionController:
         await manager.broadcast(self.telemetry_payload())
 
     async def set_language(self, language: str) -> dict[str, Any]:
-        normalized = language.strip().title()
-        if normalized not in ALLOWED_LANGUAGES:
-            raise HTTPException(
-                status_code=400,
-                detail=f"Unsupported language '{language}'. Choose from: {', '.join(ALLOWED_LANGUAGES)}.",
-            )
+        normalized = _normalize_language(language)
         self.language = normalized
 
         session = self._active_session
@@ -182,15 +309,6 @@ class KioskSessionController:
             "live_updated": live_updated,
         }
 
-    @staticmethod
-    def _load_existing_slip() -> dict[str, Any] | None:
-        if not HANDOFF_SLIP_PATH.exists():
-            return None
-        try:
-            return json.loads(HANDOFF_SLIP_PATH.read_text(encoding="utf-8"))
-        except Exception:  # noqa: BLE001
-            return None
-
     async def _set_status(self, status: str, message: str) -> None:
         self.status = status
         self.status_message = message
@@ -200,14 +318,28 @@ class KioskSessionController:
                 "status": status,
                 "message": message,
                 "language": self.language,
+                "session_id": self.session_id,
+                "idle_timeout_seconds": _get_idle_timeout_seconds(),
                 "pii_blocked_count": self.pii_blocked_count,
             }
         )
 
     async def start(self, language: str | None = None) -> dict[str, Any]:
+        if language is not None:
+            normalized = _normalize_language(language)
+        else:
+            normalized = None
         async with self._lock:
-            if language:
-                self.language = language.strip()
+            if normalized is not None:
+                self.language = normalized
+            ok, msg = check_kiosk_readiness()
+            if not ok:
+                await self._set_status("error", msg)
+                return {
+                    "ok": False,
+                    "status": "error",
+                    "message": msg,
+                }
             if self._task and not self._task.done():
                 return {
                     "ok": True,
@@ -240,6 +372,26 @@ class KioskSessionController:
                 "status": "idle",
                 "message": "Session stopped.",
             }
+
+    async def reset_visitor(self) -> dict[str, Any]:
+        """Stop active session, reset safety counters, and start a fresh visitor session_id."""
+        await self.stop()
+        async with self._lock:
+            reset_counters()
+            self.pii_blocked_count = 0
+            self.latest_slip = None
+            self.latency_ms = None
+            self.session_id = uuid.uuid4().hex[:12]
+        await manager.broadcast(
+            {
+                "type": "visitor_reset",
+                "session_id": self.session_id,
+                "language": self.language,
+            }
+        )
+        await self.broadcast_telemetry()
+        await self._set_status("idle", "Ready for next visitor (नए ग्राहक के लिए तैयार)")
+        return {"ok": True, "session_id": self.session_id}
 
     def _build_config(self) -> types.LiveConnectConfig:
         instruction = SYSTEM_INSTRUCTION
@@ -290,15 +442,28 @@ class KioskSessionController:
                 except ConnectionClosed:
                     if self._stop_event.is_set():
                         break
+                    logger.warning("Gemini Live WebSocket closed; reconnecting...")
                     await self._set_status(
                         "connecting",
-                        "Connection lost. Reconnecting kiosk session...",
+                        "Connection lost. Reconnecting… (कनेक्शन टूट गया, पुनः जुड़ रहा है…)",
                     )
                     await asyncio.sleep(1)
         except asyncio.CancelledError:
             raise
         except Exception as exc:  # noqa: BLE001
-            await self._set_status("error", f"Voice session error: {exc}")
+            logger.exception("Voice session error: %s", exc)
+            err_lower = str(exc).lower()
+            if any(k in err_lower for k in ("portaudio", "audio", "microphone", "device")):
+                friendly = (
+                    "Microphone unavailable or blocked. Please check microphone permissions. "
+                    "(माइक्रोफ़ोन उपलब्ध नहीं है या अनुमति बंद है।)"
+                )
+            else:
+                friendly = (
+                    "Gemini voice connection failed. Please check internet/API key and try again. "
+                    "(वॉइस सेवा से जुड़ने में समस्या आई। कृपया पुनः प्रयास करें।)"
+                )
+            await self._set_status("error", friendly)
 
     async def _run_single_session(
         self,
@@ -572,6 +737,8 @@ class KioskSessionController:
                                 if fc.name == "explain_banking_term":
                                     result = explain_banking_term(**args)
                                 elif fc.name == "generate_handoff_slip":
+                                    args["language"] = self.language
+                                    args["session_id"] = self.session_id
                                     result = generate_handoff_slip(**args)
                                     try:
                                         slip_dict = json.loads(result)
@@ -632,14 +799,21 @@ async def index() -> FileResponse:
 
 
 @app.post("/api/start")
-async def api_start(payload: StartRequest | None = None) -> dict[str, Any]:
+async def api_start(request: Request, payload: StartRequest | None = None) -> dict[str, Any]:
+    _verify_admin_token(request)
     language = payload.language if payload else None
     return await controller.start(language=language)
 
 
 @app.post("/api/stop")
-async def api_stop() -> dict[str, Any]:
+async def api_stop(request: Request) -> dict[str, Any]:
+    _verify_admin_token(request)
     return await controller.stop()
+
+
+@app.post("/api/reset")
+async def api_reset() -> dict[str, Any]:
+    return await controller.reset_visitor()
 
 
 @app.post("/api/language")
@@ -647,8 +821,19 @@ async def api_language(payload: LanguageRequest) -> dict[str, Any]:
     return await controller.set_language(payload.language)
 
 
+@app.get("/api/slips/latest")
+async def api_latest_slip(session_id: str | None = None) -> dict[str, Any]:
+    target_session = (session_id or controller.session_id).strip()
+    slip = get_latest_slip(target_session)
+    return {"ok": True, "session_id": target_session, "slip": slip}
+
+
 @app.websocket("/ws")
 async def websocket_endpoint(websocket: WebSocket) -> None:
+    origin = websocket.headers.get("origin")
+    if origin is not None and not _is_allowed_origin(origin, websocket.headers.get("host")):
+        await websocket.close(code=1008)
+        return
     await manager.connect(websocket)
     try:
         await websocket.send_text(
@@ -658,6 +843,8 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
                     "status": controller.status,
                     "message": controller.status_message,
                     "language": controller.language,
+                    "session_id": controller.session_id,
+                    "idle_timeout_seconds": _get_idle_timeout_seconds(),
                     "pii_blocked_count": controller.pii_blocked_count,
                 },
                 ensure_ascii=False,
@@ -682,3 +869,14 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
         await manager.disconnect(websocket)
     except Exception:  # noqa: BLE001
         await manager.disconnect(websocket)
+
+
+if __name__ == "__main__":
+    import uvicorn
+
+    # Bind to 127.0.0.1 by default for branch kiosk safety; set HOST=0.0.0.0 in .env only if LAN access is required.
+    uvicorn.run(
+        "server:app",
+        host=os.getenv("HOST", "127.0.0.1"),
+        port=int(os.getenv("PORT", "8000")),
+    )

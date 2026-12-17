@@ -1246,6 +1246,14 @@
             <div class="telemetry-value" id="telLatency">-- ms</div>
           </div>
           <div class="telemetry-stat">
+            <div class="telemetry-label">Time to First Audio</div>
+            <div class="telemetry-value" id="telFirstAudio">-- ms</div>
+          </div>
+          <div class="telemetry-stat">
+            <div class="telemetry-label">End-of-Speech Delay</div>
+            <div class="telemetry-value" id="telEndSpeech">-- ms</div>
+          </div>
+          <div class="telemetry-stat">
             <div class="telemetry-label">Ambient Acoustic State</div>
             <div class="telemetry-value" id="telNoise">Quiet (0 RMS)</div>
           </div>
@@ -1300,6 +1308,8 @@
     const telemetryDrawer = document.getElementById("telemetryDrawer");
     const telemetryToggle = document.getElementById("telemetryToggle");
     const telLatency = document.getElementById("telLatency");
+    const telFirstAudio = document.getElementById("telFirstAudio");
+    const telEndSpeech = document.getElementById("telEndSpeech");
     const telNoise = document.getElementById("telNoise");
     const telGuardrails = document.getElementById("telGuardrails");
 
@@ -1410,6 +1420,14 @@
       } else {
         telLatency.textContent = "-- ms";
       }
+      telFirstAudio.textContent =
+        typeof data.time_to_first_audio_ms === "number"
+          ? `${data.time_to_first_audio_ms} ms`
+          : "-- ms";
+      telEndSpeech.textContent =
+        typeof data.time_to_end_of_speech_ms === "number"
+          ? `${data.time_to_end_of_speech_ms} ms`
+          : "-- ms";
 
       const noise = data.noise_level || "Quiet";
       const rms = typeof data.rms === "number" ? Math.round(data.rms) : 0;
@@ -1619,6 +1637,8 @@
       scamBanner.classList.remove("visible");
       updateShieldBadge(0);
       telLatency.textContent = "-- ms";
+      telFirstAudio.textContent = "-- ms";
+      telEndSpeech.textContent = "-- ms";
       telGuardrails.textContent = "PII Masked: 0 | Scam Alerts: 0";
       slipToken.textContent = "—";
       slipCounter.textContent = "Counter 1";

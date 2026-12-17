@@ -16,11 +16,18 @@ import server
 
 
 class FakeLiveSession:
-    def __init__(self, controller: server.KioskSessionController, messages: list[object]):
+    def __init__(
+        self,
+        controller: server.KioskSessionController,
+        messages: list[object],
+        message_hook=None,
+    ):
         self.controller = controller
         self.messages = messages
+        self.message_hook = message_hook
         self.tool_responses: list[object] = []
         self.realtime_inputs: list[object] = []
+        self.realtime_input_event = asyncio.Event()
 
     async def __aenter__(self):
         return self
@@ -34,6 +41,8 @@ class FakeLiveSession:
                 if isinstance(message, BaseException):
                     raise message
                 yield message
+                if self.message_hook:
+                    await self.message_hook(message)
             self.controller._stop_event.set()
 
         return scripted_messages()
@@ -43,11 +52,16 @@ class FakeLiveSession:
 
     async def send_realtime_input(self, **kwargs) -> None:
         self.realtime_inputs.append(kwargs)
+        self.realtime_input_event.set()
 
 
 class FakeAudioStream:
-    def __init__(self, **kwargs):
-        pass
+    input_callbacks: list[object] = []
+
+    def __init__(self, callback=None, **kwargs):
+        self.callback = callback
+        if callback is not None:
+            self.input_callbacks.append(callback)
 
     def __enter__(self):
         return self
@@ -135,6 +149,129 @@ def test_reconnect_config_resumes_and_preserves_a_non_greeting_summary() -> None
     assert "Visitor name: Aryan" in instruction
     assert "Requested service: dob-name-change" in instruction
     assert "Do not greet the visitor again" in instruction
+
+
+def test_audio_config_uses_short_vad_and_end_of_speech_settings() -> None:
+    import voice_kiosk
+
+    config = server.controller._build_config()
+    activity_detection = (
+        config.realtime_input_config.automatic_activity_detection
+    )
+
+    assert activity_detection.silence_duration_ms == voice_kiosk.END_OF_SPEECH_SILENCE_MS
+    assert activity_detection.silence_duration_ms <= 500
+    assert activity_detection.prefix_padding_ms == voice_kiosk.PREFIX_PADDING_MS
+    assert activity_detection.end_of_speech_sensitivity == (
+        server.types.EndSensitivity[
+            f"END_SENSITIVITY_{voice_kiosk.END_OF_SPEECH_SENSITIVITY}"
+        ]
+    )
+    assert voice_kiosk.OUTPUT_CHUNK_FRAMES == 2048
+    assert voice_kiosk.OUTPUT_LATENCY == "low"
+    assert voice_kiosk.PREBUFFER_MS == 150
+
+
+def test_ring_buffer_audio_is_sent_after_model_turn_completes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(branch_tools, "DB_PATH", tmp_path / "fake_live_ring.db")
+    FakeAudioStream.input_callbacks.clear()
+    controller = server.KioskSessionController()
+    controller._stop_event = asyncio.Event()
+    mic_audio = server.np.full(
+        (server.INPUT_CHUNK_FRAMES, 1),
+        1000,
+        dtype=server.np.int16,
+    )
+
+    async def inject_speech(message) -> None:
+        content = message.server_content
+        if content.output_transcription:
+            FakeAudioStream.input_callbacks[0](
+                mic_audio,
+                server.INPUT_CHUNK_FRAMES,
+                None,
+                None,
+            )
+        if content.turn_complete:
+            await asyncio.wait_for(session.realtime_input_event.wait(), timeout=1)
+
+    session = FakeLiveSession(
+        controller,
+        [
+            _live_message(output_text="One moment, please."),
+            _live_message(turn_complete=True),
+        ],
+        message_hook=inject_speech,
+    )
+    fake_client = SimpleNamespace(
+        aio=SimpleNamespace(
+            live=SimpleNamespace(connect=lambda **kwargs: session)
+        )
+    )
+    with (
+        patch.object(server.sd, "InputStream", FakeAudioStream),
+        patch.object(server.sd, "OutputStream", FakeAudioStream),
+    ):
+        asyncio.run(controller._run_single_session(fake_client, None))
+
+    assert len(session.realtime_inputs) == 1
+    assert session.realtime_inputs[0]["audio"].data == mic_audio.tobytes()
+
+
+def test_no_mic_audio_is_sent_while_tool_response_is_pending(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(branch_tools, "DB_PATH", tmp_path / "fake_live_tool_gate.db")
+    FakeAudioStream.input_callbacks.clear()
+    controller = server.KioskSessionController()
+    controller._stop_event = asyncio.Event()
+
+    async def inject_during_tool_turn(message) -> None:
+        if message.tool_call:
+            mic_audio = server.np.full(
+                (server.INPUT_CHUNK_FRAMES, 1),
+                1000,
+                dtype=server.np.int16,
+            )
+            FakeAudioStream.input_callbacks[0](
+                mic_audio,
+                server.INPUT_CHUNK_FRAMES,
+                None,
+                None,
+            )
+
+    tool_call = SimpleNamespace(
+        function_calls=[
+            SimpleNamespace(
+                id="explain-1",
+                name="explain_banking_term",
+                args={"term": "kyc"},
+            )
+        ]
+    )
+    session = FakeLiveSession(
+        controller,
+        [
+            _live_message(tool_call=tool_call),
+            _live_message(turn_complete=True),
+        ],
+        message_hook=inject_during_tool_turn,
+    )
+    fake_client = SimpleNamespace(
+        aio=SimpleNamespace(
+            live=SimpleNamespace(connect=lambda **kwargs: session)
+        )
+    )
+    with (
+        patch.object(server.sd, "InputStream", FakeAudioStream),
+        patch.object(server.sd, "OutputStream", FakeAudioStream),
+    ):
+        asyncio.run(controller._run_single_session(fake_client, None))
+
+    assert len(session.tool_responses) == 1
+    assert session.realtime_inputs == []
 
 
 def test_origin_rejection_post_and_websocket(client: TestClient) -> None:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import math
 import os
 import threading
 import traceback
@@ -23,9 +24,53 @@ INPUT_SAMPLE_RATE = 16000
 OUTPUT_SAMPLE_RATE = 24000
 CHANNELS = 1
 INPUT_CHUNK_FRAMES = 2048
-OUTPUT_CHUNK_FRAMES = 4096
-# Pre-buffer 250 ms of audio (24000 samples/sec * 2 bytes * 0.25s = 12000 bytes) to eliminate jitter
-PREBUFFER_BYTES = 12000
+
+
+def _read_positive_int(name: str, default: int, *, allow_zero: bool = False) -> int:
+    raw = os.getenv(name, str(default)).strip()
+    try:
+        value = int(raw)
+    except ValueError as exc:
+        raise ValueError(f"{name} must be an integer.") from exc
+    minimum = 0 if allow_zero else 1
+    if value < minimum:
+        raise ValueError(f"{name} must be at least {minimum}.")
+    return value
+
+
+OUTPUT_CHUNK_FRAMES = _read_positive_int("KIOSK_OUTPUT_CHUNK_FRAMES", 2048)
+OUTPUT_LATENCY = os.getenv("KIOSK_OUTPUT_LATENCY", "low").strip().lower()
+if OUTPUT_LATENCY not in {"low", "high"}:
+    raise ValueError("KIOSK_OUTPUT_LATENCY must be 'low' or 'high'.")
+PREBUFFER_MS = _read_positive_int("KIOSK_PREBUFFER_MS", 150)
+PREBUFFER_BYTES = math.ceil(
+    OUTPUT_SAMPLE_RATE * PREBUFFER_MS / 1000 * CHANNELS * 2
+)
+AUDIO_RING_BUFFER_CHUNKS = max(
+    1,
+    math.ceil(INPUT_SAMPLE_RATE / INPUT_CHUNK_FRAMES),
+)
+END_OF_SPEECH_SILENCE_MS = _read_positive_int(
+    "KIOSK_END_OF_SPEECH_SILENCE_MS",
+    500,
+)
+PREFIX_PADDING_MS = _read_positive_int(
+    "KIOSK_PREFIX_PADDING_MS",
+    250,
+    allow_zero=True,
+)
+END_OF_SPEECH_SENSITIVITY = os.getenv(
+    "KIOSK_END_OF_SPEECH_SENSITIVITY",
+    "HIGH",
+).strip().upper()
+START_OF_SPEECH_SENSITIVITY = os.getenv(
+    "KIOSK_START_OF_SPEECH_SENSITIVITY",
+    "HIGH",
+).strip().upper()
+if END_OF_SPEECH_SENSITIVITY not in {"LOW", "HIGH"}:
+    raise ValueError("KIOSK_END_OF_SPEECH_SENSITIVITY must be LOW or HIGH.")
+if START_OF_SPEECH_SENSITIVITY not in {"LOW", "HIGH"}:
+    raise ValueError("KIOSK_START_OF_SPEECH_SENSITIVITY must be LOW or HIGH.")
 
 SYSTEM_INSTRUCTION = (
     "You are ShaktiSaathi Desk, a very gentle, patient, and respectful Indian bank branch "
@@ -66,6 +111,22 @@ def build_live_config() -> types.LiveConnectConfig:
         tools=[explain_banking_term, generate_handoff_slip],
         input_audio_transcription=types.AudioTranscriptionConfig(),
         output_audio_transcription=types.AudioTranscriptionConfig(),
+        realtime_input_config=build_realtime_input_config(),
+    )
+
+
+def build_realtime_input_config() -> types.RealtimeInputConfig:
+    return types.RealtimeInputConfig(
+        automatic_activity_detection=types.AutomaticActivityDetection(
+            start_of_speech_sensitivity=types.StartSensitivity[
+                f"START_SENSITIVITY_{START_OF_SPEECH_SENSITIVITY}"
+            ],
+            end_of_speech_sensitivity=types.EndSensitivity[
+                f"END_SENSITIVITY_{END_OF_SPEECH_SENSITIVITY}"
+            ],
+            prefix_padding_ms=PREFIX_PADDING_MS,
+            silence_duration_ms=END_OF_SPEECH_SILENCE_MS,
+        )
     )
 
 
@@ -188,7 +249,7 @@ async def run_session(client: genai.Client, config: types.LiveConnectConfig) -> 
                 channels=CHANNELS,
                 dtype="int16",
                 blocksize=OUTPUT_CHUNK_FRAMES,
-                latency="high",
+                latency=OUTPUT_LATENCY,
                 callback=out_callback,
             ),
         ):

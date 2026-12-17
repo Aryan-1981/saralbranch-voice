@@ -50,6 +50,44 @@
       padding: 20px;
     }
 
+    /* Background: a faint jaali (carved lattice) that is strongest at the screen
+       edges, plus soft sound-wave rings behind the voice card. Purely decorative,
+       sits behind everything (z-index -1) and never receives clicks. */
+    body::before,
+    body::after {
+      content: "";
+      position: fixed;
+      inset: 0;
+      z-index: -1;
+      pointer-events: none;
+    }
+
+    body::before {
+      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='64' height='64' viewBox='0 0 64 64' fill='none' stroke='%230F766E' stroke-width='1'%3E%3Cpath d='M32 4 60 32 32 60 4 32Z'/%3E%3Ccircle cx='32' cy='32' r='9'/%3E%3Cpath d='M32 23v18M23 32h18'/%3E%3Ccircle cx='0' cy='0' r='4'/%3E%3Ccircle cx='64' cy='0' r='4'/%3E%3Ccircle cx='0' cy='64' r='4'/%3E%3Ccircle cx='64' cy='64' r='4'/%3E%3C/svg%3E");
+      background-size: 64px 64px;
+      opacity: 0.1;
+      -webkit-mask-image: radial-gradient(ellipse at 50% 45%, transparent 22%, #000 82%);
+      mask-image: radial-gradient(ellipse at 50% 45%, transparent 22%, #000 82%);
+    }
+
+    body::after {
+      background:
+        repeating-radial-gradient(
+          circle at 28% 40%,
+          transparent 0 54px,
+          rgba(15, 118, 110, 0.08) 54px 56px
+        ),
+        radial-gradient(ellipse at 50% 108%, rgba(245, 158, 11, 0.16), transparent 55%),
+        radial-gradient(ellipse at 50% -8%, rgba(29, 78, 216, 0.1), transparent 50%);
+      -webkit-mask-image: radial-gradient(circle at 28% 40%, #000 0, #000 18%, rgba(0, 0, 0, 0.55) 55%, #000 100%);
+      mask-image: radial-gradient(circle at 28% 40%, #000 0, #000 18%, rgba(0, 0, 0, 0.55) 55%, #000 100%);
+    }
+
+    body.high-contrast::before,
+    body.high-contrast::after {
+      display: none;
+    }
+
     .app {
       max-width: 1320px;
       margin: 0 auto;
@@ -916,6 +954,10 @@
       @page {
         size: 80mm auto;
         margin: 4mm;
+      }
+      body::before,
+      body::after {
+        display: none !important;
       }
       body {
         background: #FFFFFF !important;

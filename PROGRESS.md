@@ -25,3 +25,13 @@
 
 ## Finish
 - [x] Run full test suite and verify `uvicorn server:app` boots cleanly — 31/31 pytest tests passed (`0.40s`) and `uvicorn server:app --host 127.0.0.1 --port 8000` booted and served `GET /` and `GET /api/slips/latest` with HTTP 200.
+
+## Voice Stability Fix
+- [x] T1 — Confirmed with FakeLiveSession that a slip transcript plus `turn_complete` and no tool call leaves the slip absent; installed `live.py` warns that interleaving `send_client_content` and realtime input can cause unexpected results, exposes audio end-of-stream and separate generation/turn completion events, and defines VAD, resumption, and context-compression config fields.
+- [ ] T2 — Remove mid-call notes; document why the selected supported configuration path is safe.
+- [ ] T3 — Add transcript-based slip fallback, create-slip endpoint/button, confirmed name, and deduplication.
+- [ ] T4 — Preserve visitor context across reconnects and avoid repeating the greeting.
+- [ ] T5 — Tune speech detection/playback, retain one second of early visitor audio safely, and add timing telemetry.
+- [ ] T6 — Add FakeLiveSession regression tests for fallback, tools, reconnects, and mic buffering/gating.
+- [ ] T7 — Add protected last-events diagnostics and voice troubleshooting documentation.
+- [ ] T8 — Run final tests and boot check; commit each task and push `fix-voice-stability`.

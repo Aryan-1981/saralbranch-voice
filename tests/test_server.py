@@ -5,6 +5,8 @@ from __future__ import annotations
 import asyncio
 import json
 from pathlib import Path
+import subprocess
+import sys
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -225,6 +227,40 @@ def test_telemetry_reports_the_active_live_model() -> None:
     assert server.controller.telemetry_payload()["model_name"] == server.MODEL
 
 
+@pytest.mark.parametrize(
+    ("configured_model", "expected_model"),
+    [(None, "gemini-3.8-live"), ("test-live-model", "test-live-model")],
+)
+def test_model_uses_environment_override_or_gemini_38_default(
+    tmp_path: Path,
+    configured_model: str | None,
+    expected_model: str,
+) -> None:
+    env = {
+        "PYTHONPATH": str(Path(server.__file__).resolve().parent),
+        "PYTHONDONTWRITEBYTECODE": "1",
+    }
+    if configured_model is not None:
+        env["GEMINI_MODEL"] = configured_model
+    script = (
+        "import dotenv\n"
+        "dotenv.load_dotenv = lambda *args, **kwargs: None\n"
+        "import server, voice_kiosk\n"
+        "print(voice_kiosk.MODEL)\n"
+        "print(server.MODEL)\n"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", script],
+        cwd=tmp_path,
+        env=env,
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+
+    assert result.stdout.splitlines() == [expected_model, expected_model]
+
+
 def test_reconnect_config_resumes_and_preserves_a_non_greeting_summary() -> None:
     controller = server.KioskSessionController()
     initial_config = controller._build_config()
@@ -366,7 +402,7 @@ def test_finished_transcript_segment_does_not_close_mic_without_vad_end(
     assert session.realtime_inputs[0]["audio"].data == mic_audio.tobytes()
 
 
-def test_fake_live_audio_chunk_reaches_the_output_callback(
+def test_fake_live_multi_part_audio_and_transcript_reach_the_ui_and_output(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(branch_tools, "DB_PATH", tmp_path / "fake_live_audio.db")

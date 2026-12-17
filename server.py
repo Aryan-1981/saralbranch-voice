@@ -709,6 +709,7 @@ class KioskSessionController:
             input_audio_transcription=types.AudioTranscriptionConfig(),
             output_audio_transcription=types.AudioTranscriptionConfig(),
             realtime_input_config=build_realtime_input_config(),
+            proactivity=types.ProactivityConfig(proactive_audio=True),
             session_resumption=types.SessionResumptionConfig(
                 handle=self._session_resumption_handle
             ),

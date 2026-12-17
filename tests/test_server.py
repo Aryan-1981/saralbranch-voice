@@ -218,10 +218,15 @@ def test_config_prioritizes_selected_english_for_the_first_greeting() -> None:
     controller = server.KioskSessionController()
     controller.language = "English"
 
-    instruction = controller._build_config().system_instruction.parts[0].text
+    config = controller._build_config()
+    instruction = config.system_instruction.parts[0].text
 
     assert "Greet and reply in English" in instruction
     assert "Do not default to Hindi when English is selected." in instruction
+    assert "Greet the visitor exactly once" in instruction
+    assert "stop speaking and wait silently" in instruction
+    assert "Never repeat or rephrase a question" in instruction
+    assert config.proactivity.proactive_audio is True
 
 
 def test_telemetry_reports_the_active_live_model() -> None:

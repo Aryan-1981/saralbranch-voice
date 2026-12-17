@@ -8,7 +8,7 @@ A gentle, senior-friendly voice banking kiosk powered by **FastAPI** and **Gemin
 - **English**
 
 ## Requirements
-- **Python 3.10+** (tested on Python 3.14; works on Python 3.10 through 3.14)
+- **Python 3.10+**; Python **3.12 or 3.13** is recommended. Python 3.14 is not an officially tested support target.
 - A working microphone and speaker/headphones (PortAudio / `sounddevice`)
 - A Google Gemini API key (`GEMINI_API_KEY`)
 
@@ -43,9 +43,10 @@ A gentle, senior-friendly voice banking kiosk powered by **FastAPI** and **Gemin
    - `KIOSK_OUTPUT_CHUNK_FRAMES`: speaker output block size in frames (default `2048`)
    - `KIOSK_OUTPUT_LATENCY`: sounddevice latency hint, `low` or `high` (default `low`)
    - `KIOSK_PREBUFFER_MS`: output jitter prebuffer in milliseconds (default `150`)
-   - `KIOSK_ECHO_GUARD_TAIL_MS`: keep mic input closed after playback ends (default `600`)
-   - `KIOSK_END_OF_SPEECH_SILENCE_MS`: VAD silence needed to end a turn (default `1000`)
-   - `KIOSK_END_OF_SPEECH_SENSITIVITY` and `KIOSK_START_OF_SPEECH_SENSITIVITY`: `LOW` or `HIGH` (both default `LOW`)
+   - `KIOSK_ECHO_GUARD_TAIL_MS`: keep mic input closed after playback ends (default `400`)
+   - `KIOSK_END_OF_SPEECH_SILENCE_MS`: VAD silence needed to end a turn (default `700`)
+   - `KIOSK_END_OF_SPEECH_SENSITIVITY`: `LOW` or `HIGH` (default `HIGH`)
+   - `KIOSK_START_OF_SPEECH_SENSITIVITY`: `LOW` or `HIGH` (default `LOW`)
    - `KIOSK_PREFIX_PADDING_MS`: audio retained before speech detection (default `300`)
 
 ## Microphone Permissions
@@ -81,11 +82,15 @@ curl -H "Authorization: Bearer <KIOSK_ADMIN_TOKEN>" http://127.0.0.1:8000/api/de
 
 When reporting a failed voice turn, copy the terminal lines from a few seconds before the utterance through the result, especially `EVENT interrupted`, `EVENT turn_complete`, `EVENT tool_call received`, `Tool call from model`, `Slip tool result`, `EVENT go_away`, and any `Gemini API error`/reconnect lines. Include the configured model shown at startup or in **Live Model** telemetry. In the Debug event list, include `visitor_voice_activity_end`, `system_note_queued`, and `client_content_note_sent` entries if present. Transcript-finished events can mark individual text segments; they do not necessarily mean the visitor has finished speaking. Include the approximate time and whether a slip/token appeared. The diagnostic event list omits transcript text and visitor names. Never copy `.env`, API keys, admin tokens, or unredacted visitor details.
 
+WebSocket closures (including codes `1000` and `1011`) are retried up to five times with short backoff. The page shows **Reconnecting…** while retrying; if all five attempts fail, it shows an error and enables **Tap to start again**. Visitor name, requested service, language, and the Live resumption handle are retained across those retries.
+
+The visible mic state reads **Assistant speaking**, **Thinking**, or **Listening for you**. In the terminal, `MIC_GATE timestamp=...` is the once-per-second snapshot; it includes `ai_speaking`, `playback_buffer_bytes`, `model_busy`, `pause_mic_for_tool`, `tail_remaining_ms`, `ring_buffer_size`, and the final `decision`. `MIC_GATE change timestamp=...` records a state/reason change. The mic closes only for active playback/echo tail or while waiting for a tool response; `model_busy` is diagnostic and does not close it. `MIC_GATE watchdog reopened mic` means the empty-playback watchdog recovered a stale playback state. The Debug panel shows the current decision and reasons alongside the recent event list.
+
 ### Echo and turn-taking
 
-The server discards microphone frames while Gemini audio is arriving, buffered, playing, and for the configured tail after playback ends. Frames captured during that interval are not replayed later. Use headphones, or place the speaker far from the microphone; the kiosk also shows this reminder below **Start**.
+The mic is closed only while audio is buffered/playing, for the configured echo tail after playback (default `400` ms), or between a tool call and its response. It stays open during model thinking, so a missing `turn_complete` does not permanently block the visitor. Frames dropped during playback are not replayed later. A playback-RMS guard filters quiet acoustic echoes, and the fuzzy transcript filter suppresses repeated assistant speech. Use headphones, or place the speaker far from the microphone; the kiosk also shows this reminder below **Start**.
 
-To extend or shorten the post-playback guard, set `KIOSK_ECHO_GUARD_TAIL_MS` in `.env` (for example, `800`) and restart the server. To give visitors longer pauses, adjust `KIOSK_END_OF_SPEECH_SILENCE_MS` in `.env` (default `1000`, recommended range `900`–`1200` ms). `KIOSK_START_OF_SPEECH_SENSITIVITY=LOW` filters less-certain starts, and `KIOSK_PREFIX_PADDING_MS` (default `300`) preserves the first syllable. Restart the server after changing these values. Longer silence detection can increase response latency.
+To extend or shorten the post-playback guard, set `KIOSK_ECHO_GUARD_TAIL_MS` in `.env` (default `400`, for example `800`) and restart the server. The end-of-speech defaults are `KIOSK_END_OF_SPEECH_SILENCE_MS=700` and `KIOSK_END_OF_SPEECH_SENSITIVITY=HIGH`; `KIOSK_PREFIX_PADDING_MS=300` preserves the first syllable. Start-of-speech sensitivity defaults to `LOW` to avoid reacting to noise. The server logs the effective Gemini Live activity-detection settings at startup. Increase the silence duration if visitors are cut off during natural pauses; longer silence detection increases response latency.
 
 If speech is cut off too late or early, include the configured VAD silence and sensitivity values when reporting it. If speaker output crackles, report the output chunk size and latency setting; the output jitter prebuffer remains enabled to reduce underruns.
 

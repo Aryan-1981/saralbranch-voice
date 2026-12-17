@@ -48,12 +48,12 @@ PREBUFFER_BYTES = math.ceil(
 )
 ECHO_GUARD_TAIL_MS = _read_positive_int(
     "KIOSK_ECHO_GUARD_TAIL_MS",
-    600,
+    400,
     allow_zero=True,
 )
 END_OF_SPEECH_SILENCE_MS = _read_positive_int(
     "KIOSK_END_OF_SPEECH_SILENCE_MS",
-    1000,
+    700,
 )
 PREFIX_PADDING_MS = _read_positive_int(
     "KIOSK_PREFIX_PADDING_MS",
@@ -62,7 +62,7 @@ PREFIX_PADDING_MS = _read_positive_int(
 )
 END_OF_SPEECH_SENSITIVITY = os.getenv(
     "KIOSK_END_OF_SPEECH_SENSITIVITY",
-    "LOW",
+    "HIGH",
 ).strip().upper()
 START_OF_SPEECH_SENSITIVITY = os.getenv(
     "KIOSK_START_OF_SPEECH_SENSITIVITY",

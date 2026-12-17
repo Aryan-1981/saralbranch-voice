@@ -54,3 +54,12 @@
 - [x] T5 — Added the static “Use headphones or a speaker far from the microphone.” tip directly below Start and a DOM-order test; pytest: 63 passed.
 - [x] T6 — Fake-session tests verify mic discard through playback/tail, echo suppression before parsing/safety/UI, and a real post-tail English visitor still yields the correct name-change slip; corrected English name extraction for “and I want”. pytest: 64 passed.
 - [x] T7 — Full pytest: 64 passed; Uvicorn booted with the active model in its startup log and `GET /` returned HTTP 200. README documents echo troubleshooting and tail/VAD settings; pushed `fix-echo-turn-taking` to origin.
+
+## Mic Gate Recovery
+- [x] T1 — Added timestamped per-second/transition gate logs, telemetry-backed Debug decision/reasons, and a visible state label; pytest: 71 passed.
+- [x] T2 — Removed `model_busy` from mic gating, reopen after tool responses/playback tail, lowered tail default to 400 ms, and added a tested 4-second empty-buffer watchdog; pytest: 72 passed.
+- [x] T3 — Kept fuzzy transcript suppression and added a recent-playback-RMS filter that drops low-level echo while allowing clear visitor speech; pytest: 73 passed.
+- [x] T4 — Receive loop now tolerates messages without `server_content`, processes tool/session parts independently, and re-enters per-turn iterators; fake batches verified it; pytest: 74 passed.
+- [x] T5 — Set `silence_duration_ms=700`/HIGH end sensitivity with 300 ms prefix padding, verified it reaches Live config, and added startup logging; pytest: 75 passed.
+- [x] T6 — Fake Live tests cover no-turn-complete playback recovery, post-tail visitor audio/transcription and slip creation, tool-response gating, and watchdog reopening; full pytest: 76 passed.
+- [x] T7 — Documented gate logs/state and VAD tuning; final pytest: 76 passed; Uvicorn booted on localhost with effective 700 ms VAD and `GET /` returned HTTP 200; committed and pushed `fix-mic-stays-closed`.

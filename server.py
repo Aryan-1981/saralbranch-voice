@@ -107,6 +107,16 @@ def check_kiosk_readiness() -> tuple[bool, str]:
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     logger.info("Gemini Live model configured: %s", MODEL)
+    activity_detection = build_realtime_input_config().automatic_activity_detection
+    logger.info(
+        "Gemini Live activity detection configured: "
+        "start_of_speech_sensitivity=%s end_of_speech_sensitivity=%s "
+        "prefix_padding_ms=%s silence_duration_ms=%s",
+        activity_detection.start_of_speech_sensitivity,
+        activity_detection.end_of_speech_sensitivity,
+        activity_detection.prefix_padding_ms,
+        activity_detection.silence_duration_ms,
+    )
     ok, msg = check_kiosk_readiness()
     if not ok:
         controller.status = "error"
@@ -123,6 +133,12 @@ NOISE_MODERATE_THRESHOLD = 1400.0
 USER_ACTIVITY_TIMEOUT_SECONDS = 3.0
 RMS_WINDOW_SIZE = max(1, round(INPUT_SAMPLE_RATE / INPUT_CHUNK_FRAMES))
 ALLOWED_LANGUAGES = ("Hindi", "Hinglish", "English")
+MAX_RECONNECT_ATTEMPTS = 5
+RECONNECT_BACKOFF_SECONDS = 0.25
+MIC_GATE_WATCHDOG_SECONDS = 4.0
+MODEL_BUSY_IDLE_SECONDS = 4.0
+PLAYBACK_ECHO_RMS_THRESHOLD = 400.0
+PLAYBACK_ECHO_GUARD_HOLD_MS = 100
 
 
 def _get_allowed_origins() -> set[str]:
@@ -417,6 +433,18 @@ class KioskSessionController:
         self.latency_ms: int | None = None
         self.time_to_first_audio_ms: int | None = None
         self.time_to_end_of_speech_ms: int | None = None
+        self._mic_gate_lock = threading.Lock()
+        self._mic_gate_snapshot: dict[str, Any] = {
+            "state": "Listening for you",
+            "decision": "MIC OPEN",
+            "reasons": [],
+            "ai_speaking": False,
+            "playback_buffer_bytes": 0,
+            "model_busy": False,
+            "pause_mic_for_tool": False,
+            "tail_remaining_ms": 0,
+            "ring_buffer_size": 0,
+        }
         self._active_session: genai.live.AsyncSession | None = None
         self._send_lock: asyncio.Lock | None = None
         self._pending_system_notes: dict[str, str] = {}
@@ -447,6 +475,11 @@ class KioskSessionController:
 
     def telemetry_payload(self) -> dict[str, Any]:
         counters = get_counters()
+        with self._mic_gate_lock:
+            mic_gate = {
+                **self._mic_gate_snapshot,
+                "reasons": list(self._mic_gate_snapshot["reasons"]),
+            }
         return {
             "type": "telemetry",
             "model_name": MODEL,
@@ -458,6 +491,7 @@ class KioskSessionController:
             "pii_masked": counters["pii_masked"],
             "scam_alerts": counters["scam_alerts"],
             "language": self.language,
+            "mic_gate": mic_gate,
         }
 
     async def broadcast_telemetry(self) -> None:
@@ -524,6 +558,12 @@ class KioskSessionController:
                     "message": msg,
                 }
             if self._task and not self._task.done():
+                if self.status == "error":
+                    return {
+                        "ok": False,
+                        "status": "error",
+                        "message": "The previous session is closing. Tap to start again in a moment.",
+                    }
                 return {
                     "ok": True,
                     "status": self.status,
@@ -730,50 +770,79 @@ class KioskSessionController:
             api_key=api_key,
             http_options={"api_version": "v1beta"},
         )
-        api_failures = 0
+        reconnect_attempts = 0
         try:
             while not self._stop_event.is_set():
+                started = time.monotonic()
+                disconnect_reason: str | None = None
                 try:
                     await self._set_status(
                         "connecting",
-                        f"Connecting to {MODEL} (Aoede voice)...",
+                        (
+                            f"Connecting to {MODEL} (Aoede voice)..."
+                            if reconnect_attempts == 0
+                            else "Reconnecting… (पुनः जुड़ रहा है…)"
+                        ),
                     )
-                    started = time.monotonic()
                     await self._run_single_session(client, self._build_config())
                 except genai_errors.APIError as exc:
-                    # e.g. WebSocket 1007 from Gemini Live. Recover automatically a few
-                    # times in a row instead of ending the visitor's session.
                     if self._stop_event.is_set():
                         break
                     if self.visitor_name and self.requested_service:
                         await self.create_slip(source="api_error_fallback")
+                    code = getattr(exc, "code", None)
                     self.record_event(
                         "api_error",
-                        code=getattr(exc, "code", None),
+                        code=code,
                     )
-                    if time.monotonic() - started > 30:
-                        api_failures = 0
-                    api_failures += 1
-                    logger.warning("Gemini API error (%s/3): %s", api_failures, exc)
-                    if api_failures >= 3:
-                        raise
-                    await self._set_status(
-                        "connecting",
-                        "Voice service hiccup. Reconnecting… (वॉइस सेवा में रुकावट, पुनः जुड़ रहा है…)",
-                    )
-                    await asyncio.sleep(1)
-                except ConnectionClosed:
+                    disconnect_reason = f"Gemini API error {code}: {exc}"
+                except ConnectionClosed as exc:
                     if self._stop_event.is_set():
                         break
                     if self.visitor_name and self.requested_service:
                         await self.create_slip(source="connection_fallback")
-                    self.record_event("websocket_closed")
-                    logger.warning("Gemini Live WebSocket closed; reconnecting...")
-                    await self._set_status(
-                        "connecting",
-                        "Connection lost. Reconnecting… (कनेक्शन टूट गया, पुनः जुड़ रहा है…)",
+                    close_frame = getattr(exc, "rcvd", None)
+                    code = close_frame.code if close_frame is not None else None
+                    reason = close_frame.reason if close_frame is not None else None
+                    self.record_event(
+                        "websocket_closed",
+                        code=code,
+                        reason=reason,
                     )
-                    await asyncio.sleep(1)
+                    disconnect_reason = (
+                        f"Gemini Live WebSocket closed ({code}): {reason or exc}"
+                    )
+
+                if self._stop_event.is_set():
+                    break
+                if disconnect_reason is None:
+                    disconnect_reason = "Gemini Live session ended unexpectedly"
+                    self.record_event("session_ended")
+
+                if time.monotonic() - started > 30:
+                    reconnect_attempts = 0
+                reconnect_attempts += 1
+                logger.warning(
+                    "Recoverable Live disconnect (%s/%s): %s",
+                    reconnect_attempts,
+                    MAX_RECONNECT_ATTEMPTS,
+                    disconnect_reason,
+                )
+                if reconnect_attempts >= MAX_RECONNECT_ATTEMPTS:
+                    await self._set_status(
+                        "error",
+                        "Voice connection failed after 5 attempts. Tap to start again. "
+                        "(वॉइस कनेक्शन नहीं हो पाया। फिर से शुरू करने के लिए टैप करें।)",
+                    )
+                    break
+
+                await self._set_status(
+                    "connecting",
+                    "Reconnecting… (पुनः जुड़ रहा है…)",
+                )
+                await asyncio.sleep(
+                    min(RECONNECT_BACKOFF_SECONDS * reconnect_attempts, 1.0)
+                )
         except asyncio.CancelledError:
             raise
         except Exception as exc:  # noqa: BLE001
@@ -802,8 +871,10 @@ class KioskSessionController:
         audio_buffer = bytearray()
         buffer_lock = threading.Lock()
         is_buffering = True
-        model_audio_receiving = False
         playback_active = False
+        playback_rms = 0.0
+        last_audible_playback_rms = 0.0
+        last_audible_playback_at: float | None = None
         playback_tail_until = 0.0
         assistant_echo_reference = ""
         assistant_echo_at: float | None = None
@@ -814,14 +885,21 @@ class KioskSessionController:
         last_user_audio_ts: float | None = None
         awaiting_first_audio = False
         pause_mic_for_tool = False
-        model_busy = False  # True from the model's first output until its turn ends
+        model_busy = False
         tool_response_sent = False
-        pause_started: float | None = None
+        tool_started_at: float | None = None
+        model_activity_at: float | None = None
+        mic_closed_since: float | None = None
+        watchdog_reopened = False
         session_refresh = asyncio.Event()
         session_has_activity = False
         activity_lock = threading.Lock()
         user_turn_started_ts: float | None = None
         last_user_activity_ts: float | None = None
+        last_gate_signature: tuple[Any, ...] | None = None
+        gate_signature_lock = threading.Lock()
+        echo_guard_lock = threading.Lock()
+        last_echo_guard_log_at = 0.0
 
         mic_queue: asyncio.Queue[tuple[bytes, bool]] = asyncio.Queue(maxsize=50)
         loop = asyncio.get_running_loop()
@@ -880,20 +958,176 @@ class KioskSessionController:
             now = time.monotonic()
             with buffer_lock:
                 return (
-                    model_audio_receiving
-                    or bool(audio_buffer)
+                    bool(audio_buffer)
                     or playback_active
                     or now < playback_tail_until
                 )
 
+        def mark_model_busy() -> None:
+            nonlocal model_busy, model_activity_at
+            model_busy = True
+            model_activity_at = time.monotonic()
+
+        def log_gate_change(snapshot: dict[str, Any]) -> None:
+            timestamp = datetime.now(timezone.utc).isoformat()
+            self.record_event(
+                "mic_gate_change",
+                state=snapshot["state"],
+                decision=snapshot["decision"],
+                reasons=snapshot["reasons"],
+            )
+            logger.info(
+                "MIC_GATE change timestamp=%s state=%s decision=%s reasons=%s",
+                timestamp,
+                snapshot["state"],
+                snapshot["decision"],
+                snapshot["reasons"],
+            )
+
+        def update_mic_gate_snapshot() -> dict[str, Any]:
+            nonlocal last_gate_signature, mic_closed_since, watchdog_reopened
+            nonlocal last_audible_playback_at, last_audible_playback_rms, playback_rms
+            now = time.monotonic()
+            with buffer_lock:
+                playback_buffer_bytes = len(audio_buffer)
+                tail_remaining_ms = max(
+                    0,
+                    int(round((playback_tail_until - now) * 1000)),
+                )
+                audio_playback_active = playback_active
+                current_playback_rms = playback_rms
+
+            pending_tool_response = pause_mic_for_tool and not tool_response_sent
+            audio_reasons: list[str] = []
+            if playback_buffer_bytes > 0:
+                audio_reasons.append("playback buffer has audio")
+            if audio_playback_active:
+                audio_reasons.append("audio output is active")
+            if tail_remaining_ms > 0:
+                audio_reasons.append("echo tail is active")
+
+            watchdog_log: tuple[float, int] | None = None
+            with gate_signature_lock:
+                if playback_buffer_bytes > 0:
+                    watchdog_reopened = False
+                if pending_tool_response or audio_reasons:
+                    if mic_closed_since is None:
+                        mic_closed_since = now
+                else:
+                    mic_closed_since = None
+                if (
+                    audio_reasons
+                    and playback_buffer_bytes == 0
+                    and not pending_tool_response
+                    and mic_closed_since is not None
+                    and now - mic_closed_since >= MIC_GATE_WATCHDOG_SECONDS
+                    and not watchdog_reopened
+                ):
+                    watchdog_reopened = True
+                    watchdog_log = (
+                        now - mic_closed_since,
+                        playback_buffer_bytes,
+                    )
+                if watchdog_reopened and playback_buffer_bytes == 0 and not pending_tool_response:
+                    audio_reasons.clear()
+                    mic_closed_since = None
+
+            if watchdog_log is not None:
+                with buffer_lock:
+                    playback_rms = 0.0
+                    last_audible_playback_rms = 0.0
+                    last_audible_playback_at = None
+                current_playback_rms = 0.0
+
+            ai_speaking = bool(audio_reasons)
+            reasons = audio_reasons
+            if pending_tool_response:
+                reasons.append("tool response pending")
+            decision = (
+                f"MIC CLOSED because {', '.join(reasons)}"
+                if reasons
+                else "MIC OPEN"
+            )
+            state = (
+                "Assistant speaking"
+                if ai_speaking
+                else "Thinking"
+                if model_busy or pending_tool_response
+                else "Listening for you"
+            )
+            snapshot: dict[str, Any] = {
+                "state": state,
+                "decision": decision,
+                "reasons": reasons,
+                "ai_speaking": ai_speaking,
+                "playback_buffer_bytes": playback_buffer_bytes,
+                "model_busy": model_busy,
+                "pause_mic_for_tool": pause_mic_for_tool,
+                "tail_remaining_ms": tail_remaining_ms,
+                "ring_buffer_size": mic_queue.qsize(),
+                "playback_rms": round(current_playback_rms, 1),
+            }
+            signature = (
+                state,
+                decision,
+                tuple(reasons),
+            )
+            with gate_signature_lock:
+                changed = signature != last_gate_signature
+                if changed:
+                    last_gate_signature = signature
+            with self._mic_gate_lock:
+                self._mic_gate_snapshot = snapshot
+            if changed:
+                loop.call_soon_threadsafe(log_gate_change, snapshot)
+            if watchdog_log is not None:
+                loop.call_soon_threadsafe(log_watchdog_reopen, watchdog_log)
+            return snapshot
+
+        def log_watchdog_reopen(details: tuple[float, int]) -> None:
+            closed_for_seconds, playback_buffer_bytes = details
+            timestamp = datetime.now(timezone.utc).isoformat()
+            logger.warning(
+                "MIC_GATE watchdog reopened mic timestamp=%s closed_for_ms=%s "
+                "playback_buffer_bytes=%s pending_tool_response=false",
+                timestamp,
+                int(round(closed_for_seconds * 1000)),
+                playback_buffer_bytes,
+            )
+            self.record_event(
+                "mic_gate_watchdog_reopened",
+                closed_for_ms=int(round(closed_for_seconds * 1000)),
+            )
+
+        def log_mic_gate_tick(snapshot: dict[str, Any]) -> None:
+            logger.info(
+                "MIC_GATE timestamp=%s ai_speaking=%s playback_buffer_bytes=%s "
+                "model_busy=%s pause_mic_for_tool=%s tail_remaining_ms=%s "
+                "ring_buffer_size=%s decision=%s",
+                datetime.now(timezone.utc).isoformat(),
+                snapshot["ai_speaking"],
+                snapshot["playback_buffer_bytes"],
+                snapshot["model_busy"],
+                snapshot["pause_mic_for_tool"],
+                snapshot["tail_remaining_ms"],
+                snapshot["ring_buffer_size"],
+                snapshot["decision"],
+            )
+
+        def log_echo_guard_drop() -> None:
+            logger.info("SOFTWARE_ECHO_GUARD dropped low-level mic frame during loud playback")
+            self.record_event("software_echo_guard_drop")
+
         def out_callback(outdata, frames, time_info, status):
-            nonlocal is_buffering, playback_active, playback_tail_until
+            nonlocal is_buffering, playback_active, playback_rms, playback_tail_until
+            nonlocal last_audible_playback_at, last_audible_playback_rms
             needed_bytes = frames * 2
             with buffer_lock:
                 if is_buffering:
                     if len(audio_buffer) >= PREBUFFER_BYTES:
                         is_buffering = False
                     else:
+                        playback_rms = 0.0
                         outdata.fill(0)
                         return
 
@@ -917,21 +1151,52 @@ class KioskSessionController:
                         )
                     playback_active = False
 
-            outdata[:] = np.frombuffer(chunk, dtype=np.int16).reshape(-1, 1)
+            output_samples = np.frombuffer(chunk, dtype=np.int16)
+            output_rms = float(
+                np.sqrt(np.mean(output_samples.astype(np.float32) ** 2))
+            )
+            with buffer_lock:
+                playback_rms = output_rms
+                if output_rms >= PLAYBACK_ECHO_RMS_THRESHOLD:
+                    last_audible_playback_rms = output_rms
+                    last_audible_playback_at = time.monotonic()
+            outdata[:] = output_samples.reshape(-1, 1)
             if playback_active:
                 remember_assistant_speech()
 
         def in_callback(indata, frames, time_info, status):
-            nonlocal pending_noise_level
+            nonlocal last_echo_guard_log_at, pending_noise_level
+            frame_rms = float(np.sqrt(np.mean(indata.astype(np.float32) ** 2)))
+            now = time.monotonic()
+            with buffer_lock:
+                recent_playback_rms = (
+                    last_audible_playback_rms
+                    if last_audible_playback_at is not None
+                    and now - last_audible_playback_at
+                    <= ECHO_GUARD_TAIL_MS / 1000
+                    + PLAYBACK_ECHO_GUARD_HOLD_MS / 1000
+                    else 0.0
+                )
+                current_playback_rms = max(playback_rms, recent_playback_rms)
             if (
-                assistant_audio_guard_active()
-                or model_busy
-                or pause_mic_for_tool
+                current_playback_rms >= PLAYBACK_ECHO_RMS_THRESHOLD
+                and frame_rms < current_playback_rms * 0.2
+            ):
+                with echo_guard_lock:
+                    should_log = now - last_echo_guard_log_at >= 1.0
+                    if should_log:
+                        last_echo_guard_log_at = now
+                if should_log:
+                    loop.call_soon_threadsafe(log_echo_guard_drop)
+                return
+
+            gate = update_mic_gate_snapshot()
+            if (
+                gate["decision"] != "MIC OPEN"
             ):
                 return
 
             # Compute rolling ~1s RMS energy of incoming 16 kHz audio frames
-            frame_rms = float(np.sqrt(np.mean(indata.astype(np.float32) ** 2)))
             with rms_lock:
                 background_rms = (
                     sum(rms_window) / len(rms_window) if rms_window else 0.0
@@ -944,11 +1209,7 @@ class KioskSessionController:
                 self.noise_level = level
                 pending_noise_level = level
 
-            if (
-                assistant_audio_guard_active()
-                or model_busy
-                or pause_mic_for_tool
-            ):
+            if update_mic_gate_snapshot()["decision"] != "MIC OPEN":
                 return
             pcm_bytes = indata.tobytes()
             is_speech = frame_rms > max(
@@ -1085,24 +1346,35 @@ class KioskSessionController:
                 logger.info("Live context note sent while idle: category=%s", category)
 
             async def telemetry_loop() -> None:
-                nonlocal pending_noise_level, pause_mic_for_tool, model_busy
+                nonlocal pending_noise_level, model_busy, model_activity_at
                 while not self._stop_event.is_set() and not session_refresh.is_set():
+                    gate = update_mic_gate_snapshot()
+                    log_mic_gate_tick(gate)
+                    pending_tool_response = pause_mic_for_tool and not tool_response_sent
                     if (
-                        (pause_mic_for_tool or model_busy)
-                        and pause_started is not None
-                        and time.monotonic() - pause_started > 20
+                        pending_tool_response
+                        and tool_started_at is not None
+                        and time.monotonic() - tool_started_at > 20
                     ):
                         await maybe_create_fallback_slip(force=True)
-                        if pause_mic_for_tool:
-                            logger.error(
-                                "EVENT tool-turn watchdog expired; reconnecting without sending mic audio"
-                            )
-                            session_refresh.set()
-                            if not mic_queue.full():
-                                mic_queue.put_nowait((b"", False))
-                            return
+                        logger.error(
+                            "EVENT tool-turn watchdog expired; reconnecting without sending mic audio"
+                        )
+                        session_refresh.set()
+                        if not mic_queue.full():
+                            mic_queue.put_nowait((b"", False))
+                        return
+                    if (
+                        model_busy
+                        and not pending_tool_response
+                        and not gate["ai_speaking"]
+                        and model_activity_at is not None
+                        and time.monotonic() - model_activity_at > MODEL_BUSY_IDLE_SECONDS
+                    ):
                         model_busy = False
+                        model_activity_at = None
                         clear_user_activity()
+                        gate = update_mic_gate_snapshot()
                     if pending_noise_level is not None:
                         new_level = pending_noise_level
                         pending_noise_level = None
@@ -1131,22 +1403,13 @@ class KioskSessionController:
                     pcm_bytes, is_speech = await mic_queue.get()
                     if session_refresh.is_set():
                         return
-                    if (
-                        not pcm_bytes
-                        or pause_mic_for_tool
-                        or model_busy
-                        or assistant_audio_guard_active()
-                    ):
+                    if not pcm_bytes or update_mic_gate_snapshot()["decision"] != "MIC OPEN":
                         continue
                     if is_speech:
                         last_user_audio_ts = time.monotonic()
                         awaiting_first_audio = True
                     async with send_lock:
-                        if (
-                            pause_mic_for_tool
-                            or model_busy
-                            or assistant_audio_guard_active()
-                        ):
+                        if update_mic_gate_snapshot()["decision"] != "MIC OPEN":
                             continue
                         await session.send_realtime_input(
                             audio=types.Blob(
@@ -1157,15 +1420,20 @@ class KioskSessionController:
                     await asyncio.sleep(0)
 
             async def receive_audio() -> None:
-                nonlocal is_buffering, model_audio_receiving, awaiting_first_audio
-                nonlocal pause_mic_for_tool, model_busy, tool_response_sent, pause_started
+                nonlocal is_buffering, awaiting_first_audio
+                nonlocal pause_mic_for_tool, model_busy, tool_response_sent, tool_started_at
+                nonlocal model_activity_at
                 nonlocal visitor_turn_buffer, assistant_turn_buffer
                 nonlocal visitor_turn_alerted, assistant_turn_alerted
                 nonlocal slip_tool_called_this_turn
 
                 while not self._stop_event.is_set() and not session_refresh.is_set():
+                    received_any = False
                     async for response in session.receive():
-                        server_content = response.server_content
+                        received_any = True
+                        server_content = getattr(response, "server_content", None)
+                        tool_call = getattr(response, "tool_call", None)
+                        go_away = getattr(response, "go_away", None)
                         resumption_update = getattr(
                             response, "session_resumption_update", None
                         )
@@ -1187,16 +1455,16 @@ class KioskSessionController:
                             server_content and server_content.interrupted
                         )
                         slip_tool_requested = bool(
-                            response.tool_call
+                            tool_call
                             and any(
                                 fc.name == "generate_handoff_slip"
-                                for fc in response.tool_call.function_calls
+                                for fc in tool_call.function_calls
                             )
                         )
-                        go_away_received = getattr(response, "go_away", None) is not None
+                        go_away_received = go_away is not None
                         if go_away_received:
                             self.record_event("go_away")
-                            logger.warning("EVENT go_away from Gemini: %s", response.go_away)
+                            logger.warning("EVENT go_away from Gemini: %s", go_away)
                             session_refresh.set()
                             if not mic_queue.full():
                                 mic_queue.put_nowait((b"", False))
@@ -1214,12 +1482,12 @@ class KioskSessionController:
                                 pause_mic_for_tool,
                                 model_busy,
                             )
-                        if response.tool_call:
+                        if tool_call:
                             self.record_event("tool_call")
                             logger.info("EVENT tool_call received")
                             pause_mic_for_tool = True
                             tool_response_sent = False
-                            pause_started = time.monotonic()
+                            tool_started_at = time.monotonic()
                             while not mic_queue.empty():
                                 try:
                                     mic_queue.get_nowait()
@@ -1242,8 +1510,7 @@ class KioskSessionController:
                             or vad_signal == types.VadSignalType.VAD_SIGNAL_TYPE_EOS
                         ):
                             if not model_busy:
-                                model_busy = True
-                                pause_started = time.monotonic()
+                                mark_model_busy()
                             while not mic_queue.empty():
                                 try:
                                     mic_queue.get_nowait()
@@ -1257,9 +1524,9 @@ class KioskSessionController:
                                 with buffer_lock:
                                     audio_buffer.clear()
                                     is_buffering = True
-                                    model_audio_receiving = False
                                 if not pause_mic_for_tool:
                                     model_busy = False
+                                    model_activity_at = None
                                     tool_response_sent = False
                                     clear_user_activity()
 
@@ -1271,9 +1538,7 @@ class KioskSessionController:
                                     server_content.output_transcription.text
                                 )
                                 remember_assistant_speech(assistant_turn_buffer)
-                                if not model_busy:
-                                    model_busy = True
-                                    pause_started = time.monotonic()
+                                mark_model_busy()
                                 assistant_turn_alerted = await flush_transcript(
                                     speaker="assistant",
                                     raw_text=assistant_turn_buffer,
@@ -1310,9 +1575,7 @@ class KioskSessionController:
                             if server_content.model_turn:
                                 for part in server_content.model_turn.parts:
                                     if part.inline_data and part.inline_data.data:
-                                        if not model_busy:
-                                            model_busy = True
-                                            pause_started = time.monotonic()
+                                        mark_model_busy()
                                         if awaiting_first_audio and last_user_audio_ts is not None:
                                             audio_started_at = time.monotonic()
                                             turn_started_at = user_turn_started()
@@ -1339,7 +1602,6 @@ class KioskSessionController:
                                             awaiting_first_audio = False
                                             await self.broadcast_telemetry()
                                         with buffer_lock:
-                                            model_audio_receiving = True
                                             audio_buffer.extend(part.inline_data.data)
                                         while not mic_queue.empty():
                                             try:
@@ -1348,8 +1610,6 @@ class KioskSessionController:
                                                 break
 
                             if server_content.turn_complete:
-                                with buffer_lock:
-                                    model_audio_receiving = False
                                 if visitor_turn_buffer.strip():
                                     await flush_transcript(
                                         speaker="visitor",
@@ -1371,6 +1631,8 @@ class KioskSessionController:
                                 visitor_turn_alerted = False
                                 assistant_turn_alerted = False
                                 awaiting_first_audio = True
+                                model_busy = False
+                                model_activity_at = None
                                 # A turn_complete that arrives before our tool response is
                                 # sent belongs to the tool-calling turn: keep the mic closed.
                                 if not pause_mic_for_tool or tool_response_sent:
@@ -1380,13 +1642,13 @@ class KioskSessionController:
                                         except asyncio.QueueEmpty:
                                             break
                                     pause_mic_for_tool = False
-                                    model_busy = False
                                     tool_response_sent = False
+                                    tool_started_at = None
                                     clear_user_activity()
 
-                        if response.tool_call:
+                        if tool_call:
                             function_responses: list[types.FunctionResponse] = []
-                            for fc in response.tool_call.function_calls:
+                            for fc in tool_call.function_calls:
                                 args = dict(fc.args or {})
                                 logger.info(
                                     "Tool call from model: %s argument_keys=%s",
@@ -1454,6 +1716,8 @@ class KioskSessionController:
                                     function_responses=function_responses
                                 )
                             tool_response_sent = True
+                            pause_mic_for_tool = False
+                            tool_started_at = None
                         if go_away_received and not slip_tool_called_this_turn:
                             await maybe_create_fallback_slip(force=True)
                         if turn_complete_received and not slip_tool_called_this_turn:
@@ -1463,6 +1727,12 @@ class KioskSessionController:
                         elif interrupted_received:
                             slip_tool_called_this_turn = False
                         await send_pending_system_note()
+                    if (
+                        not received_any
+                        and not self._stop_event.is_set()
+                        and not session_refresh.is_set()
+                    ):
+                        await asyncio.sleep(0.01)
 
             try:
                 with (
@@ -1482,23 +1752,43 @@ class KioskSessionController:
                         callback=out_callback,
                     ),
                 ):
+                    first_worker_error: tuple[str, Exception] | None = None
+
+                    def observe_worker_error(task: asyncio.Task[None]) -> None:
+                        nonlocal first_worker_error
+                        if task.cancelled():
+                            return
+                        error = task.exception()
+                        if error is None or first_worker_error is not None:
+                            return
+                        first_worker_error = (task.get_name(), error)
+                        logger.error(
+                            "Live session worker %s raised an exception",
+                            task.get_name(),
+                            exc_info=(type(error), error, error.__traceback__),
+                        )
+
                     workers = [
-                        asyncio.create_task(send_mic()),
-                        asyncio.create_task(receive_audio()),
-                        asyncio.create_task(telemetry_loop()),
+                        asyncio.create_task(send_mic(), name="send_mic"),
+                        asyncio.create_task(receive_audio(), name="receive_audio"),
+                        asyncio.create_task(telemetry_loop(), name="telemetry_loop"),
                     ]
-                    _, pending = await asyncio.wait(
-                        workers,
-                        return_when=asyncio.FIRST_COMPLETED,
-                    )
-                    for worker in pending:
-                        worker.cancel()
-                    results = await asyncio.gather(*workers, return_exceptions=True)
-                    for result in results:
-                        if isinstance(result, BaseException) and not isinstance(
-                            result, asyncio.CancelledError
-                        ):
-                            raise result
+                    for worker in workers:
+                        worker.add_done_callback(observe_worker_error)
+                    try:
+                        await asyncio.wait(
+                            workers,
+                            return_when=asyncio.FIRST_COMPLETED,
+                        )
+                    finally:
+                        for worker in workers:
+                            if not worker.done():
+                                worker.cancel()
+                        await asyncio.gather(*workers, return_exceptions=True)
+                    for worker in workers:
+                        observe_worker_error(worker)
+                    if first_worker_error is not None:
+                        raise first_worker_error[1]
             finally:
                 self._active_session = None
                 self._send_lock = None

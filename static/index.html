@@ -265,6 +265,12 @@
       gap: 6px;
     }
 
+    .mic-gate-state {
+      color: var(--primary);
+      font-size: 0.96rem;
+      font-weight: 800;
+    }
+
     .audio-placement-tip {
       margin: 0 4px;
       color: var(--text-muted);
@@ -1194,6 +1200,7 @@
               <span class="wave-bar"></span>
             </div>
             <div class="status-text" id="statusText">Ready to start voice session</div>
+            <div class="mic-gate-state" id="micGateState" aria-live="polite">Listening for you</div>
           </div>
         </div>
 
@@ -1331,6 +1338,7 @@
         <details class="debug-panel">
           <summary>Debug — recent Live session events</summary>
           <p>Event names and timing only; visitor transcript text is not included.</p>
+          <p>Current mic gate: <strong id="debugMicGateDecision">MIC OPEN</strong> — <span id="debugMicGateReasons">No blocking reasons.</span></p>
           <button class="btn-tool" id="loadDebugEventsBtn" type="button">Load last 50 events</button>
           <pre class="debug-output" id="debugEventsOutput" aria-live="polite">Select “Load last 50 events” to inspect diagnostics.</pre>
         </details>
@@ -1373,6 +1381,9 @@
     const telNoise = document.getElementById("telNoise");
     const telGuardrails = document.getElementById("telGuardrails");
     const telModel = document.getElementById("telModel");
+    const micGateState = document.getElementById("micGateState");
+    const debugMicGateDecision = document.getElementById("debugMicGateDecision");
+    const debugMicGateReasons = document.getElementById("debugMicGateReasons");
     const loadDebugEventsBtn = document.getElementById("loadDebugEventsBtn");
     const debugEventsOutput = document.getElementById("debugEventsOutput");
 
@@ -1493,6 +1504,13 @@
     function renderTelemetry(data) {
       if (!data) return;
       telModel.textContent = data.model_name || "--";
+      const gate = data.mic_gate || {};
+      micGateState.textContent = gate.state || "Listening for you";
+      debugMicGateDecision.textContent = gate.decision || "MIC OPEN";
+      debugMicGateReasons.textContent =
+        Array.isArray(gate.reasons) && gate.reasons.length
+          ? gate.reasons.join(", ")
+          : "No blocking reasons.";
       if (typeof data.latency_ms === "number") {
         telLatency.textContent = `${data.latency_ms} ms`;
       } else {
@@ -1580,7 +1598,9 @@
         sessionBtn.disabled = false;
         sessionBtn.classList.remove("running");
         sessionBtnIcon.textContent = "🎤";
-        sessionBtnLabel.textContent = "Bolna Shuru Karein (Start Session)";
+        sessionBtnLabel.textContent = status === "error"
+          ? "Tap to start again"
+          : "Bolna Shuru Karein (Start Session)";
       }
     }
 

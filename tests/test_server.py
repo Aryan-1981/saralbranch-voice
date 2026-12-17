@@ -539,7 +539,44 @@ def test_transcript_detection_and_create_slip_endpoint(
     assert any("Birth Certificate" in doc for doc in slip["required_documents"])
     duplicate = client.post("/api/slip")
     assert duplicate.json()["slip"]["token"] == slip["token"]
-    assert "Create my slip" in client.get("/").text
+    page = client.get("/").text
+    assert "Create my slip" in page
+    assert "recent Live session events" in page
+
+
+def test_debug_events_are_loopback_only_bounded_and_admin_protected(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("KIOSK_ADMIN_TOKEN", raising=False)
+    with server.controller._events_lock:
+        server.controller._events.clear()
+    for index in range(55):
+        server.controller.record_event("test_event", index=index)
+
+    with TestClient(
+        server.app,
+        client=("192.0.2.5", 50000),
+    ) as remote_client:
+        assert remote_client.get("/api/debug/last-events").status_code == 403
+
+    with TestClient(
+        server.app,
+        client=("127.0.0.1", 50000),
+    ) as local_client:
+        response = local_client.get("/api/debug/last-events")
+        assert response.status_code == 200
+        events = response.json()["events"]
+        assert len(events) == 50
+        assert events[0]["index"] == 5
+        assert events[-1]["index"] == 54
+
+        monkeypatch.setenv("KIOSK_ADMIN_TOKEN", "debug-secret")
+        assert local_client.get("/api/debug/last-events").status_code == 401
+        authorized = local_client.get(
+            "/api/debug/last-events",
+            headers={"Authorization": "Bearer debug-secret"},
+        )
+        assert authorized.status_code == 200
 
 
 def test_cut_off_slip_reply_uses_transcript_fallback_once(

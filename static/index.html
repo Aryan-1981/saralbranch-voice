@@ -751,6 +751,39 @@
       color: var(--amber);
     }
 
+    .debug-panel {
+      border-top: 1px solid var(--border);
+      padding-top: 12px;
+    }
+
+    .debug-panel summary {
+      min-height: 48px;
+      padding: 10px 0;
+      color: var(--text);
+      font-weight: 800;
+      cursor: pointer;
+    }
+
+    .debug-panel p {
+      margin: 4px 0 10px;
+      color: var(--text-muted);
+      font-size: 0.9rem;
+    }
+
+    .debug-output {
+      max-height: 220px;
+      margin-top: 10px;
+      padding: 12px;
+      overflow: auto;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      background: #F8FAFC;
+      color: var(--text);
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+      font: 0.82rem/1.45 ui-monospace, SFMono-Regular, Menlo, monospace;
+    }
+
     .pipeline-strip {
       display: flex;
       flex-wrap: wrap;
@@ -1274,6 +1307,13 @@
           <span class="pipeline-arrow">→</span>
           <span class="pipeline-pill live">Counter Token</span>
         </div>
+
+        <details class="debug-panel">
+          <summary>Debug — recent Live session events</summary>
+          <p>Event names and timing only; visitor transcript text is not included.</p>
+          <button class="btn-tool" id="loadDebugEventsBtn" type="button">Load last 50 events</button>
+          <pre class="debug-output" id="debugEventsOutput" aria-live="polite">Select “Load last 50 events” to inspect diagnostics.</pre>
+        </details>
       </div>
     </section>
   </div>
@@ -1312,6 +1352,8 @@
     const telEndSpeech = document.getElementById("telEndSpeech");
     const telNoise = document.getElementById("telNoise");
     const telGuardrails = document.getElementById("telGuardrails");
+    const loadDebugEventsBtn = document.getElementById("loadDebugEventsBtn");
+    const debugEventsOutput = document.getElementById("debugEventsOutput");
 
     const slipToken = document.getElementById("slipToken");
     const slipBankLabel = document.getElementById("slipBankLabel");
@@ -1387,6 +1429,20 @@
     telemetryToggle.addEventListener("click", () => {
       const isOpen = telemetryDrawer.classList.toggle("open");
       telemetryToggle.setAttribute("aria-expanded", String(isOpen));
+    });
+
+    loadDebugEventsBtn.addEventListener("click", async () => {
+      debugEventsOutput.textContent = "Loading recent events…";
+      try {
+        const response = await fetch("/api/debug/last-events");
+        if (!response.ok) {
+          throw new Error(`Debug endpoint returned HTTP ${response.status}.`);
+        }
+        const data = await response.json();
+        debugEventsOutput.textContent = JSON.stringify(data.events || [], null, 2);
+      } catch (error) {
+        debugEventsOutput.textContent = error.message || "Could not load debug events.";
+      }
     });
 
     function highlightLanguage(lang) {

@@ -37,8 +37,14 @@ A gentle, senior-friendly voice banking kiosk powered by **FastAPI** and **Gemin
    Edit `.env` and set `GEMINI_API_KEY=your_actual_key`.
    Optional settings in `.env`:
    - `ALLOWED_ORIGINS`: comma-separated extra origins if needed (default empty; `localhost` and `127.0.0.1` on the served port are always allowed)
-   - `KIOSK_ADMIN_TOKEN`: optional secret token required on `POST /api/start` and `POST /api/stop`
+   - `KIOSK_ADMIN_TOKEN`: optional secret token required on `POST /api/start`, `POST /api/stop`, and `GET /api/debug/last-events`
    - `KIOSK_IDLE_TIMEOUT_SECONDS`: idle reset timeout in seconds (default `90`)
+   - `KIOSK_OUTPUT_CHUNK_FRAMES`: speaker output block size in frames (default `2048`)
+   - `KIOSK_OUTPUT_LATENCY`: sounddevice latency hint, `low` or `high` (default `low`)
+   - `KIOSK_PREBUFFER_MS`: output jitter prebuffer in milliseconds (default `150`)
+   - `KIOSK_END_OF_SPEECH_SILENCE_MS`: VAD silence needed to end a turn (default `500`)
+   - `KIOSK_END_OF_SPEECH_SENSITIVITY` and `KIOSK_START_OF_SPEECH_SENSITIVITY`: `LOW` or `HIGH` (both default `HIGH`)
+   - `KIOSK_PREFIX_PADDING_MS`: audio retained before speech detection (default `250`)
 
 ## Microphone Permissions
 - **macOS**: *System Settings → Privacy & Security → Microphone* — allow your terminal app (Terminal / iTerm2 / VS Code).
@@ -59,6 +65,18 @@ Then open `http://127.0.0.1:8000` in your browser.
 ```bash
 pytest
 ```
+
+## Troubleshooting voice issues
+
+Open **Edge Telemetry & Pipeline → Debug → Load last 50 events** to see recent Live session events. The endpoint is restricted to localhost; if `KIOSK_ADMIN_TOKEN` is configured, use that token when querying it directly:
+
+```bash
+curl -H "Authorization: Bearer <KIOSK_ADMIN_TOKEN>" http://127.0.0.1:8000/api/debug/last-events
+```
+
+When reporting a failed voice turn, copy the terminal lines from a few seconds before the utterance through the result, especially `EVENT interrupted`, `EVENT turn_complete`, `EVENT tool_call received`, `Tool call from model`, `Slip tool result`, `EVENT go_away`, and any `Gemini API error`/reconnect lines. Include the approximate time and whether a slip/token appeared. The diagnostic event list omits transcript text and visitor names. Never copy `.env`, API keys, admin tokens, or unredacted visitor details.
+
+If speech is cut off too late or early, note the configured VAD silence and sensitivity values above. If speaker output crackles, report the output chunk size and latency setting; the output jitter prebuffer remains enabled to reduce underruns.
 
 ## 2-Minute Demo Script
 1. **Start & Language**: Open `http://127.0.0.1:8000`, keep **Hinglish** (or switch to **Hindi** / **English**), and click **Bolna Shuru Karein (Start Session)**.

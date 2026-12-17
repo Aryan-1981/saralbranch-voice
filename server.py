@@ -5,7 +5,9 @@ from __future__ import annotations
 import asyncio
 from collections import deque
 from contextlib import asynccontextmanager
+from datetime import datetime, timezone
 import hmac
+from ipaddress import ip_address
 import json
 import logging
 import os
@@ -171,6 +173,15 @@ def _verify_admin_token(request: Request) -> None:
             provided = auth[7:].strip()
     if not provided or not hmac.compare_digest(provided, expected):
         raise HTTPException(status_code=401, detail="Invalid or missing admin token.")
+
+
+def _is_local_request(request: Request) -> bool:
+    if request.client is None:
+        return False
+    try:
+        return ip_address(request.client.host).is_loopback
+    except ValueError:
+        return request.client.host.casefold() == "localhost"
 
 
 @app.middleware("http")
@@ -374,6 +385,22 @@ class KioskSessionController:
         self.issue_summary: str | None = None
         self._last_slip_signature: tuple[str, str, str] | None = None
         self._last_slip_at: float | None = None
+        self._events: deque[dict[str, Any]] = deque(maxlen=50)
+        self._events_lock = threading.Lock()
+
+    def record_event(self, event_type: str, **details: Any) -> None:
+        event = {
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "session_id": self.session_id,
+            "event": event_type,
+            **details,
+        }
+        with self._events_lock:
+            self._events.append(event)
+
+    def last_events(self) -> list[dict[str, Any]]:
+        with self._events_lock:
+            return list(self._events)
 
     def telemetry_payload(self) -> dict[str, Any]:
         counters = get_counters()
@@ -495,6 +522,9 @@ class KioskSessionController:
             self._session_resumption_handle = None
             self._has_connected_session = False
             self._refresh_on_idle = False
+            with self._events_lock:
+                self._events.clear()
+            self.record_event("visitor_reset")
         await manager.broadcast(
             {
                 "type": "visitor_reset",
@@ -533,6 +563,7 @@ class KioskSessionController:
         visitor_name: str | None = None,
         service_type: str | None = None,
         issue_summary: str | None = None,
+        source: str = "manual",
     ) -> dict[str, Any]:
         name = (visitor_name or self.visitor_name or "").strip()
         requested = (service_type or self.requested_service or "").strip()
@@ -548,6 +579,11 @@ class KioskSessionController:
             and now - self._last_slip_at < 30
             and self.latest_slip is not None
         ):
+            self.record_event(
+                "slip_deduplicated",
+                source=source,
+                service_type=key,
+            )
             return self.latest_slip
 
         summary = issue_summary or self.issue_summary or SERVICE_ROUTING[key]["description"].get(
@@ -565,6 +601,12 @@ class KioskSessionController:
         self.latest_slip = slip
         self._last_slip_signature = signature
         self._last_slip_at = now
+        self.record_event(
+            "slip_created",
+            source=source,
+            token=slip["token"],
+            service_type=key,
+        )
         await manager.broadcast({"type": "handoff_slip", "data": slip})
         return slip
 
@@ -644,7 +686,11 @@ class KioskSessionController:
                     if self._stop_event.is_set():
                         break
                     if self.visitor_name and self.requested_service:
-                        await self.create_slip()
+                        await self.create_slip(source="api_error_fallback")
+                    self.record_event(
+                        "api_error",
+                        code=getattr(exc, "code", None),
+                    )
                     if time.monotonic() - started > 30:
                         api_failures = 0
                     api_failures += 1
@@ -660,7 +706,8 @@ class KioskSessionController:
                     if self._stop_event.is_set():
                         break
                     if self.visitor_name and self.requested_service:
-                        await self.create_slip()
+                        await self.create_slip(source="connection_fallback")
+                    self.record_event("websocket_closed")
                     logger.warning("Gemini Live WebSocket closed; reconnecting...")
                     await self._set_status(
                         "connecting",
@@ -779,6 +826,7 @@ class KioskSessionController:
 
         async with client.aio.live.connect(model=MODEL, config=config) as session:
             self._has_connected_session = True
+            self.record_event("session_connected", model=MODEL)
             send_lock = asyncio.Lock()
             self._active_session = session
             self._send_lock = send_lock
@@ -854,7 +902,7 @@ class KioskSessionController:
                 )
                 if not force and not assistant_mentioned_slip:
                     return
-                slip = await self.create_slip()
+                slip = await self.create_slip(source="fallback")
                 slip_tool_called_this_turn = True
                 logger.info(
                     "Fallback slip result: token=%s service=%s",
@@ -956,6 +1004,11 @@ class KioskSessionController:
                                 if resumption_update.resumable is not False
                                 else None
                             )
+                            self.record_event(
+                                "session_resumption_update",
+                                resumable=bool(resumption_update.resumable),
+                                handle_available=bool(self._session_resumption_handle),
+                            )
                         turn_complete_received = bool(
                             server_content and server_content.turn_complete
                         )
@@ -971,19 +1024,27 @@ class KioskSessionController:
                         )
                         go_away_received = getattr(response, "go_away", None) is not None
                         if go_away_received:
+                            self.record_event("go_away")
                             logger.warning("EVENT go_away from Gemini: %s", response.go_away)
                             session_refresh.set()
                             if not mic_queue.full():
                                 mic_queue.put_nowait(b"")
                         if server_content and server_content.interrupted:
+                            self.record_event("interrupted")
                             logger.info("EVENT interrupted (model reply was cut off)")
                         if server_content and server_content.turn_complete:
+                            self.record_event(
+                                "turn_complete",
+                                tool_pending=pause_mic_for_tool,
+                                model_busy=model_busy,
+                            )
                             logger.info(
                                 "EVENT turn_complete (tool_pending=%s, model_busy=%s)",
                                 pause_mic_for_tool,
                                 model_busy,
                             )
                         if response.tool_call:
+                            self.record_event("tool_call")
                             logger.info("EVENT tool_call received")
                             pause_mic_for_tool = True
                             tool_response_sent = False
@@ -1132,9 +1193,11 @@ class KioskSessionController:
                                     fc.name,
                                     sorted(args),
                                 )
+                                self.record_event("tool_call_processed", tool_name=fc.name)
                                 if fc.name == "explain_banking_term":
                                     result = explain_banking_term(**args)
                                 elif fc.name == "generate_handoff_slip":
+                                    slip_tool_result: dict[str, Any] | None = None
                                     try:
                                         requested_name = str(
                                             args.get("visitor_name") or self.visitor_name or ""
@@ -1160,13 +1223,22 @@ class KioskSessionController:
                                             visitor_name=requested_name,
                                             service_type=requested_service,
                                             issue_summary=issue_summary,
+                                            source="model_tool",
                                         )
+                                        slip_tool_result = slip_dict
                                         result = json.dumps(slip_dict, ensure_ascii=False)
                                         slip_tool_called_this_turn = True
                                     except Exception as tool_exc:  # noqa: BLE001
                                         logger.exception("generate_handoff_slip failed")
                                         result = f"ERROR: could not create slip ({tool_exc})"
-                                    logger.info("Slip tool result: %s", result[:300])
+                                    if slip_tool_result is not None:
+                                        logger.info(
+                                            "Slip tool result: token=%s service=%s",
+                                            slip_tool_result["token"],
+                                            slip_tool_result["service_type"],
+                                        )
+                                    else:
+                                        logger.info("Slip tool result: failed")
                                 else:
                                     result = "OK"
 
@@ -1281,6 +1353,21 @@ async def api_latest_slip(session_id: str | None = None) -> dict[str, Any]:
     target_session = (session_id or controller.session_id).strip()
     slip = get_latest_slip(target_session)
     return {"ok": True, "session_id": target_session, "slip": slip}
+
+
+@app.get("/api/debug/last-events")
+async def api_debug_last_events(request: Request) -> dict[str, Any]:
+    if not _is_local_request(request):
+        raise HTTPException(
+            status_code=403,
+            detail="Debug events are available only from localhost.",
+        )
+    _verify_admin_token(request)
+    return {
+        "ok": True,
+        "session_id": controller.session_id,
+        "events": controller.last_events(),
+    }
 
 
 @app.websocket("/ws")

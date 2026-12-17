@@ -40,8 +40,8 @@ from branch_tools import (
 )
 from safety_guard import get_counters, reset_counters, sanitize_transcript
 from voice_kiosk import (
-    AUDIO_RING_BUFFER_CHUNKS,
     CHANNELS,
+    ECHO_GUARD_TAIL_MS,
     INPUT_CHUNK_FRAMES,
     INPUT_SAMPLE_RATE,
     MODEL,
@@ -768,12 +768,10 @@ class KioskSessionController:
     ) -> None:
         audio_buffer = bytearray()
         buffer_lock = threading.Lock()
-        input_ring_buffer: deque[tuple[bytes, bool]] = deque(
-            maxlen=AUDIO_RING_BUFFER_CHUNKS
-        )
-        input_ring_lock = threading.Lock()
         is_buffering = True
-        ai_speaking = False
+        model_audio_receiving = False
+        playback_active = False
+        playback_tail_until = 0.0
         rms_window: deque[float] = deque(maxlen=RMS_WINDOW_SIZE)
         rms_lock = threading.Lock()
         pending_noise_level: str | None = None
@@ -825,8 +823,18 @@ class KioskSessionController:
             with activity_lock:
                 return user_turn_started_ts
 
+        def assistant_audio_guard_active() -> bool:
+            now = time.monotonic()
+            with buffer_lock:
+                return (
+                    model_audio_receiving
+                    or bool(audio_buffer)
+                    or playback_active
+                    or now < playback_tail_until
+                )
+
         def out_callback(outdata, frames, time_info, status):
-            nonlocal is_buffering, ai_speaking
+            nonlocal is_buffering, playback_active, playback_tail_until
             needed_bytes = frames * 2
             with buffer_lock:
                 if is_buffering:
@@ -839,23 +847,34 @@ class KioskSessionController:
                 if len(audio_buffer) >= needed_bytes:
                     chunk = bytes(audio_buffer[:needed_bytes])
                     del audio_buffer[:needed_bytes]
-                    ai_speaking = True
+                    playback_active = True
                 elif len(audio_buffer) > 0:
                     chunk = bytes(audio_buffer) + b"\x00" * (
                         needed_bytes - len(audio_buffer)
                     )
                     audio_buffer.clear()
                     is_buffering = True
-                    ai_speaking = False
+                    playback_active = True
                 else:
                     chunk = b"\x00" * needed_bytes
                     is_buffering = True
-                    ai_speaking = False
+                    if playback_active:
+                        playback_tail_until = (
+                            time.monotonic() + ECHO_GUARD_TAIL_MS / 1000
+                        )
+                    playback_active = False
 
             outdata[:] = np.frombuffer(chunk, dtype=np.int16).reshape(-1, 1)
 
         def in_callback(indata, frames, time_info, status):
             nonlocal pending_noise_level
+            if (
+                assistant_audio_guard_active()
+                or model_busy
+                or pause_mic_for_tool
+            ):
+                return
+
             # Compute rolling ~1s RMS energy of incoming 16 kHz audio frames
             frame_rms = float(np.sqrt(np.mean(indata.astype(np.float32) ** 2)))
             with rms_lock:
@@ -870,17 +889,17 @@ class KioskSessionController:
                 self.noise_level = level
                 pending_noise_level = level
 
-            if pause_mic_for_tool:
+            if (
+                assistant_audio_guard_active()
+                or model_busy
+                or pause_mic_for_tool
+            ):
                 return
             pcm_bytes = indata.tobytes()
             is_speech = frame_rms > max(
                 NOISE_QUIET_THRESHOLD,
                 background_rms * 1.3,
             )
-            if ai_speaking or model_busy:
-                with input_ring_lock:
-                    input_ring_buffer.append((pcm_bytes, is_speech))
-                return
             if is_speech:
                 mark_user_activity()
             if not mic_queue.full():
@@ -888,21 +907,6 @@ class KioskSessionController:
                     mic_queue.put_nowait,
                     (pcm_bytes, is_speech),
                 )
-
-        def flush_input_ring_buffer() -> None:
-            with input_ring_lock:
-                buffered_audio = list(input_ring_buffer)
-                input_ring_buffer.clear()
-            if not any(is_speech for _, is_speech in buffered_audio):
-                return
-            mark_user_activity()
-            for pcm_bytes, is_speech in buffered_audio:
-                if mic_queue.full():
-                    try:
-                        mic_queue.get_nowait()
-                    except asyncio.QueueEmpty:
-                        pass
-                mic_queue.put_nowait((pcm_bytes, is_speech))
 
         async with client.aio.live.connect(model=MODEL, config=config) as session:
             self._has_connected_session = True
@@ -995,7 +999,7 @@ class KioskSessionController:
                 return (
                     not model_busy
                     and not pause_mic_for_tool
-                    and not ai_speaking
+                    and not assistant_audio_guard_active()
                     and not user_activity_active()
                 )
 
@@ -1037,7 +1041,6 @@ class KioskSessionController:
                             return
                         model_busy = False
                         clear_user_activity()
-                        flush_input_ring_buffer()
                     if pending_noise_level is not None:
                         new_level = pending_noise_level
                         pending_noise_level = None
@@ -1066,13 +1069,22 @@ class KioskSessionController:
                     pcm_bytes, is_speech = await mic_queue.get()
                     if session_refresh.is_set():
                         return
-                    if not pcm_bytes or pause_mic_for_tool or ai_speaking or model_busy:
+                    if (
+                        not pcm_bytes
+                        or pause_mic_for_tool
+                        or model_busy
+                        or assistant_audio_guard_active()
+                    ):
                         continue
                     if is_speech:
                         last_user_audio_ts = time.monotonic()
                         awaiting_first_audio = True
                     async with send_lock:
-                        if pause_mic_for_tool or model_busy:
+                        if (
+                            pause_mic_for_tool
+                            or model_busy
+                            or assistant_audio_guard_active()
+                        ):
                             continue
                         await session.send_realtime_input(
                             audio=types.Blob(
@@ -1083,7 +1095,7 @@ class KioskSessionController:
                     await asyncio.sleep(0)
 
             async def receive_audio() -> None:
-                nonlocal is_buffering, ai_speaking, awaiting_first_audio
+                nonlocal is_buffering, model_audio_receiving, awaiting_first_audio
                 nonlocal pause_mic_for_tool, model_busy, tool_response_sent, pause_started
                 nonlocal visitor_turn_buffer, assistant_turn_buffer
                 nonlocal visitor_turn_alerted, assistant_turn_alerted
@@ -1183,12 +1195,11 @@ class KioskSessionController:
                                 with buffer_lock:
                                     audio_buffer.clear()
                                     is_buffering = True
-                                    ai_speaking = False
+                                    model_audio_receiving = False
                                 if not pause_mic_for_tool:
                                     model_busy = False
                                     tool_response_sent = False
                                     clear_user_activity()
-                                    flush_input_ring_buffer()
 
                             if (
                                 server_content.input_transcription
@@ -1265,9 +1276,17 @@ class KioskSessionController:
                                             awaiting_first_audio = False
                                             await self.broadcast_telemetry()
                                         with buffer_lock:
+                                            model_audio_receiving = True
                                             audio_buffer.extend(part.inline_data.data)
+                                        while not mic_queue.empty():
+                                            try:
+                                                mic_queue.get_nowait()
+                                            except asyncio.QueueEmpty:
+                                                break
 
                             if server_content.turn_complete:
+                                with buffer_lock:
+                                    model_audio_receiving = False
                                 if visitor_turn_buffer.strip():
                                     await flush_transcript(
                                         speaker="visitor",
@@ -1301,7 +1320,6 @@ class KioskSessionController:
                                     model_busy = False
                                     tool_response_sent = False
                                     clear_user_activity()
-                                    flush_input_ring_buffer()
 
                         if response.tool_call:
                             function_responses: list[types.FunctionResponse] = []

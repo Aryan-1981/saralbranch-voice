@@ -46,9 +46,10 @@ PREBUFFER_MS = _read_positive_int("KIOSK_PREBUFFER_MS", 150)
 PREBUFFER_BYTES = math.ceil(
     OUTPUT_SAMPLE_RATE * PREBUFFER_MS / 1000 * CHANNELS * 2
 )
-AUDIO_RING_BUFFER_CHUNKS = max(
-    1,
-    math.ceil(INPUT_SAMPLE_RATE / INPUT_CHUNK_FRAMES),
+ECHO_GUARD_TAIL_MS = _read_positive_int(
+    "KIOSK_ECHO_GUARD_TAIL_MS",
+    600,
+    allow_zero=True,
 )
 END_OF_SPEECH_SILENCE_MS = _read_positive_int(
     "KIOSK_END_OF_SPEECH_SILENCE_MS",

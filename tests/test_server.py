@@ -301,10 +301,10 @@ def test_audio_config_uses_short_vad_and_end_of_speech_settings() -> None:
     assert voice_kiosk.PREBUFFER_MS == 150
 
 
-def test_ring_buffer_audio_is_sent_after_model_turn_completes(
+def test_audio_captured_while_model_turn_is_busy_is_discarded(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(branch_tools, "DB_PATH", tmp_path / "fake_live_ring.db")
+    monkeypatch.setattr(branch_tools, "DB_PATH", tmp_path / "fake_live_busy.db")
     FakeAudioStream.input_callbacks.clear()
     controller = server.KioskSessionController()
     controller._stop_event = asyncio.Event()
@@ -326,7 +326,7 @@ def test_ring_buffer_audio_is_sent_after_model_turn_completes(
             await asyncio.sleep(0)
             assert session.realtime_inputs == []
         if content.turn_complete:
-            await asyncio.wait_for(session.realtime_input_event.wait(), timeout=1)
+            await asyncio.sleep(0.05)
 
     session = FakeLiveSession(
         controller,
@@ -351,6 +351,93 @@ def test_ring_buffer_audio_is_sent_after_model_turn_completes(
     ):
         asyncio.run(controller._run_single_session(fake_client, None))
 
+    assert session.realtime_inputs == []
+
+
+def test_mic_audio_is_discarded_until_playback_tail_expires(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import voice_kiosk
+
+    monkeypatch.setattr(branch_tools, "DB_PATH", tmp_path / "fake_live_echo_tail.db")
+    FakeAudioStream.input_callbacks.clear()
+    FakeAudioStream.output_callbacks.clear()
+    controller = server.KioskSessionController()
+    controller._stop_event = asyncio.Event()
+    mic_audio = server.np.full(
+        (server.INPUT_CHUNK_FRAMES, 1),
+        3000,
+        dtype=server.np.int16,
+    )
+    audio_data = server.np.full(4096, 100, dtype=server.np.int16).tobytes()
+    model_turn = SimpleNamespace(
+        parts=[SimpleNamespace(inline_data=SimpleNamespace(data=audio_data))]
+    )
+
+    def inject_mic_audio() -> None:
+        FakeAudioStream.input_callbacks[0](
+            mic_audio,
+            server.INPUT_CHUNK_FRAMES,
+            None,
+            None,
+        )
+
+    async def verify_audio_gate(message) -> None:
+        content = message.server_content
+        if content.model_turn:
+            inject_mic_audio()
+            assert session.realtime_inputs == []
+        elif not content.turn_complete:
+            inject_mic_audio()
+            assert session.realtime_inputs == []
+        if content.turn_complete:
+            output = server.np.zeros(
+                (server.OUTPUT_CHUNK_FRAMES, 1),
+                dtype=server.np.int16,
+            )
+            callback = FakeAudioStream.output_callbacks[0]
+            callback(output, server.OUTPUT_CHUNK_FRAMES, None, None)
+            assert output.any()
+            inject_mic_audio()
+            assert session.realtime_inputs == []
+
+            callback(output, server.OUTPUT_CHUNK_FRAMES, None, None)
+            assert output.any()
+            inject_mic_audio()
+            assert session.realtime_inputs == []
+
+            callback(output, server.OUTPUT_CHUNK_FRAMES, None, None)
+            inject_mic_audio()
+            assert session.realtime_inputs == []
+            await asyncio.sleep(0.2)
+            inject_mic_audio()
+            assert session.realtime_inputs == []
+
+            await asyncio.sleep(0.45)
+            inject_mic_audio()
+            await asyncio.wait_for(session.realtime_input_event.wait(), timeout=1)
+
+    session = FakeLiveSession(
+        controller,
+        [
+            _live_message(model_turn=model_turn),
+            _live_message(),
+            _live_message(turn_complete=True),
+        ],
+        message_hook=verify_audio_gate,
+    )
+    fake_client = SimpleNamespace(
+        aio=SimpleNamespace(
+            live=SimpleNamespace(connect=lambda **kwargs: session)
+        )
+    )
+    with (
+        patch.object(server.sd, "InputStream", FakeAudioStream),
+        patch.object(server.sd, "OutputStream", FakeAudioStream),
+    ):
+        asyncio.run(controller._run_single_session(fake_client, None))
+
+    assert voice_kiosk.ECHO_GUARD_TAIL_MS == 600
     assert len(session.realtime_inputs) == 1
     assert session.realtime_inputs[0]["audio"].data == mic_audio.tobytes()
 

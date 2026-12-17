@@ -45,3 +45,12 @@
 - [x] T6 — Added isolated default/override model tests and multi-part audio/transcript coverage; blocking tools, idle-only notes, tool audio gating, APIError 1007 resumption/no-repeat greeting, ring-buffer flush, and one-slip fallback all pass. Full pytest: 59 passed.
 - [x] T7 — Documented the active-model telemetry/startup indicator and updated the troubleshooting log/event checklist for the migrated Live context notes; pytest: 59 passed.
 - [x] T8 — Final pytest: 59 passed; Uvicorn booted with the startup log showing `gemini-3.8-live`, and `GET /` returned HTTP 200. Pushed `use-gemini-3-8-live` to origin; real microphone/Gemini voice behavior still needs the manual test.
+
+## Echo Guard and Turn-Taking
+- [x] T1 — Added a 600 ms configurable playback tail, gates mic input during model receipt/buffer/device playback/tail, clears queued frames, and removed the replay ring; pytest: 60 passed.
+- [ ] T2 — Fuzzy-match recent assistant speech against visitor transcripts and drop echoes before display, safety processing, or visitor-detail detection.
+- [ ] T3 — Verify and tune Live VAD settings with configurable start sensitivity, end-of-speech silence, and prefix padding; prevent echo-triggered barge-in.
+- [ ] T4 — Update the system instruction for one-time greetings and patient question/answer turn-taking; verify Gemini 3.8 proactive-audio constraints.
+- [ ] T5 — Add the static headphone/speaker placement tip below Start.
+- [ ] T6 — Add fake-session tests for playback/tail mic gating, echo transcript filtering, genuine visitor transcripts, and slip creation.
+- [ ] T7 — Run full tests and boot check, update echo troubleshooting docs, push `fix-echo-turn-taking`, and report the manual microphone test.

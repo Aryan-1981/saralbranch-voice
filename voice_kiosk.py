@@ -53,20 +53,20 @@ ECHO_GUARD_TAIL_MS = _read_positive_int(
 )
 END_OF_SPEECH_SILENCE_MS = _read_positive_int(
     "KIOSK_END_OF_SPEECH_SILENCE_MS",
-    500,
+    1000,
 )
 PREFIX_PADDING_MS = _read_positive_int(
     "KIOSK_PREFIX_PADDING_MS",
-    250,
+    300,
     allow_zero=True,
 )
 END_OF_SPEECH_SENSITIVITY = os.getenv(
     "KIOSK_END_OF_SPEECH_SENSITIVITY",
-    "HIGH",
+    "LOW",
 ).strip().upper()
 START_OF_SPEECH_SENSITIVITY = os.getenv(
     "KIOSK_START_OF_SPEECH_SENSITIVITY",
-    "HIGH",
+    "LOW",
 ).strip().upper()
 if END_OF_SPEECH_SENSITIVITY not in {"LOW", "HIGH"}:
     raise ValueError("KIOSK_END_OF_SPEECH_SENSITIVITY must be LOW or HIGH.")
@@ -134,6 +134,7 @@ def build_live_config() -> types.LiveConnectConfig:
 
 def build_realtime_input_config() -> types.RealtimeInputConfig:
     return types.RealtimeInputConfig(
+        activity_handling=types.ActivityHandling.NO_INTERRUPTION,
         automatic_activity_detection=types.AutomaticActivityDetection(
             start_of_speech_sensitivity=types.StartSensitivity[
                 f"START_SENSITIVITY_{START_OF_SPEECH_SENSITIVITY}"

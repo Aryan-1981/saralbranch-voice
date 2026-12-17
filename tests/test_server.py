@@ -281,7 +281,7 @@ def test_reconnect_config_resumes_and_preserves_a_non_greeting_summary() -> None
     assert "Do not greet the visitor again" in instruction
 
 
-def test_audio_config_uses_short_vad_and_end_of_speech_settings() -> None:
+def test_audio_config_uses_patient_turn_taking_settings() -> None:
     import voice_kiosk
 
     config = server.controller._build_config()
@@ -290,12 +290,21 @@ def test_audio_config_uses_short_vad_and_end_of_speech_settings() -> None:
     )
 
     assert activity_detection.silence_duration_ms == voice_kiosk.END_OF_SPEECH_SILENCE_MS
-    assert activity_detection.silence_duration_ms <= 500
+    assert 900 <= activity_detection.silence_duration_ms <= 1200
     assert activity_detection.prefix_padding_ms == voice_kiosk.PREFIX_PADDING_MS
+    assert activity_detection.prefix_padding_ms >= 250
+    assert activity_detection.start_of_speech_sensitivity == (
+        server.types.StartSensitivity[
+            f"START_SENSITIVITY_{voice_kiosk.START_OF_SPEECH_SENSITIVITY}"
+        ]
+    )
     assert activity_detection.end_of_speech_sensitivity == (
         server.types.EndSensitivity[
             f"END_SENSITIVITY_{voice_kiosk.END_OF_SPEECH_SENSITIVITY}"
         ]
+    )
+    assert config.realtime_input_config.activity_handling == (
+        server.types.ActivityHandling.NO_INTERRUPTION
     )
     assert voice_kiosk.OUTPUT_CHUNK_FRAMES == 2048
     assert voice_kiosk.OUTPUT_LATENCY == "low"

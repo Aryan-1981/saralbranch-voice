@@ -306,7 +306,9 @@ def _normalize_service_type(service_type: str) -> str | None:
 
 def _extract_visitor_name(text: str) -> str | None:
     patterns = (
-        r"\b(?:my name is|mera naam|meri naam|naam hai)\s+(.+?)(?=\s+(?:hai|hain|hoon|hun|is)\b|[,।.!?]|$)",
+        r"\b(?:my name is|mera naam|meri naam|naam hai)\s+(.+?)"
+        r"(?=\s+(?:hai|hain|hoon|hun|is|and\s+i\s+(?:want|need)|"
+        r"i\s+(?:want|need)|mujhe)\b|[,।.!?]|$)",
         r"मेरा\s+नाम\s+(.+?)(?=\s+(?:हैं|है|हूँ|हूं)(?=\s|[,।.!?]|$)|[,।.!?]|$)",
     )
     for pattern in patterns:

@@ -465,6 +465,85 @@ def test_mic_audio_is_discarded_until_playback_tail_expires(
     assert session.realtime_inputs[0]["audio"].data == mic_audio.tobytes()
 
 
+def test_real_visitor_after_playback_tail_keeps_name_and_creates_slip(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import voice_kiosk
+
+    monkeypatch.setattr(branch_tools, "DB_PATH", tmp_path / "fake_live_post_tail_slip.db")
+    FakeAudioStream.input_callbacks.clear()
+    FakeAudioStream.output_callbacks.clear()
+    controller = server.KioskSessionController()
+    controller.session_id = "fake-live-post-tail-slip"
+    controller.language = "English"
+    controller._stop_event = asyncio.Event()
+    assistant_text = "Please let me know how I can help you today."
+    visitor_text = "My name is Aryan Bhargava and I want a name change."
+    audio_data = server.np.full(4096, 100, dtype=server.np.int16).tobytes()
+    model_turn = SimpleNamespace(
+        parts=[SimpleNamespace(inline_data=SimpleNamespace(data=audio_data))]
+    )
+    playback_finished = False
+
+    async def finish_initial_playback(message) -> None:
+        nonlocal playback_finished
+        if message.server_content.turn_complete and not playback_finished:
+            output = server.np.zeros(
+                (server.OUTPUT_CHUNK_FRAMES, 1),
+                dtype=server.np.int16,
+            )
+            callback = FakeAudioStream.output_callbacks[0]
+            callback(output, server.OUTPUT_CHUNK_FRAMES, None, None)
+            callback(output, server.OUTPUT_CHUNK_FRAMES, None, None)
+            callback(output, server.OUTPUT_CHUNK_FRAMES, None, None)
+            playback_finished = True
+            await asyncio.sleep(
+                voice_kiosk.ECHO_GUARD_TAIL_MS / 1000 + 0.05
+            )
+
+    session = FakeLiveSession(
+        controller,
+        [
+            _live_message(output_text=assistant_text, model_turn=model_turn),
+            _live_message(turn_complete=True),
+            _live_message(input_text=visitor_text),
+            _live_message(output_text="I will prepare your slip now."),
+            _live_message(turn_complete=True),
+        ],
+        message_hook=finish_initial_playback,
+    )
+    events: list[dict[str, object]] = []
+
+    async def capture_event(event: dict[str, object]) -> None:
+        events.append(event)
+
+    fake_client = SimpleNamespace(
+        aio=SimpleNamespace(
+            live=SimpleNamespace(connect=lambda **kwargs: session)
+        )
+    )
+    with (
+        patch.object(server.sd, "InputStream", FakeAudioStream),
+        patch.object(server.sd, "OutputStream", FakeAudioStream),
+        patch.object(server.manager, "broadcast", capture_event),
+    ):
+        asyncio.run(controller._run_single_session(fake_client, None))
+
+    visitor_transcripts = [
+        event
+        for event in events
+        if event.get("type") == "transcript"
+        and event.get("speaker") == "visitor"
+    ]
+    slips = [event for event in events if event.get("type") == "handoff_slip"]
+    assert visitor_transcripts
+    assert controller.visitor_name == "Aryan Bhargava"
+    assert controller.requested_service == "dob-name-change"
+    assert len(slips) == 1
+    assert slips[0]["data"]["visitor_name"] == "Aryan Bhargava"
+    assert any("Birth Certificate" in doc for doc in slips[0]["data"]["required_documents"])
+
+
 def test_finished_transcript_segment_does_not_close_mic_without_vad_end(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -595,6 +674,8 @@ def test_recent_assistant_echo_is_dropped_before_visitor_detection(
     echo_text = "My name is Aryan Bhargava and I want a name change."
     original_remember_details = controller.remember_visitor_details
     detected_transcripts: list[tuple[str, bool]] = []
+    sanitized_transcripts: list[str] = []
+    original_sanitize = server.sanitize_transcript
 
     def remember_details(transcript: str, *, extract_name: bool = True):
         detected_transcripts.append((transcript, extract_name))
@@ -605,7 +686,12 @@ def test_recent_assistant_echo_is_dropped_before_visitor_detection(
             )
         return None
 
+    def sanitize_transcript(transcript: str, **kwargs):
+        sanitized_transcripts.append(transcript)
+        return original_sanitize(transcript, **kwargs)
+
     monkeypatch.setattr(controller, "remember_visitor_details", remember_details)
+    monkeypatch.setattr(server, "sanitize_transcript", sanitize_transcript)
     events: list[dict[str, object]] = []
 
     async def capture_event(event: dict[str, object]) -> None:
@@ -632,6 +718,7 @@ def test_recent_assistant_echo_is_dropped_before_visitor_detection(
         asyncio.run(controller._run_single_session(fake_client, None))
 
     assert not any(extract_name for _, extract_name in detected_transcripts)
+    assert sanitized_transcripts == [echo_text, echo_text]
     assert controller.visitor_name is None
     assert controller.requested_service is None
     assert not any(
@@ -891,6 +978,9 @@ def test_transcript_detection_and_create_slip_endpoint(
     transcript = "Mera naam Aryan hai, mujhe naam change karwana hai"
     assert server._extract_visitor_name(transcript) == "Aryan"
     assert server._detect_service(transcript) == "dob-name-change"
+    english_transcript = "My name is Aryan Bhargava and I want a name change."
+    assert server._extract_visitor_name(english_transcript) == "Aryan Bhargava"
+    assert server._detect_service(english_transcript) == "dob-name-change"
     hindi_transcript = (
         "मेरा नाम आर्यन कुमार भार्गव है मुझे आर्यन कुमार भार्गव से "
         "आर्यन कुमार शर्मा करवाना है"

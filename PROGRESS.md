@@ -44,4 +44,4 @@
 - [x] T5 — Confirmed transcript/turn-cutoff slip fallback, the origin-checked `/api/slip` button path, and same-visitor/service token deduplication within 30 seconds; existing focused and full pytest coverage passes (57 total).
 - [x] T6 — Added isolated default/override model tests and multi-part audio/transcript coverage; blocking tools, idle-only notes, tool audio gating, APIError 1007 resumption/no-repeat greeting, ring-buffer flush, and one-slip fallback all pass. Full pytest: 59 passed.
 - [x] T7 — Documented the active-model telemetry/startup indicator and updated the troubleshooting log/event checklist for the migrated Live context notes; pytest: 59 passed.
-- [ ] T8 — Run the complete test suite and boot check, then push `use-gemini-3-8-live`.
+- [x] T8 — Final pytest: 59 passed; Uvicorn booted with the startup log showing `gemini-3.8-live`, and `GET /` returned HTTP 200. Pushed `use-gemini-3-8-live` to origin; real microphone/Gemini voice behavior still needs the manual test.

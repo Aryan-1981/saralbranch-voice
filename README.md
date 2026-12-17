@@ -1,6 +1,6 @@
 # ShaktiSaathi Desk — SaralBranch Voice
 
-A gentle, senior-friendly voice banking kiosk powered by **FastAPI** and **Gemini Live** (`gemini-2.5-flash-native-audio-latest`), with local PII/OTP masking, scam alerts, ambient noise adaptation, and printable counter handoff slips.
+A gentle, senior-friendly voice banking kiosk powered by **FastAPI** and **Gemini Live** (default model: `gemini-3.8-live`), with local PII/OTP masking, scam alerts, ambient noise adaptation, and printable counter handoff slips.
 
 ## Supported Languages
 - **Hindi** (`हिंदी`)
@@ -38,6 +38,7 @@ A gentle, senior-friendly voice banking kiosk powered by **FastAPI** and **Gemin
    Optional settings in `.env`:
    - `ALLOWED_ORIGINS`: comma-separated extra origins if needed (default empty; `localhost` and `127.0.0.1` on the served port are always allowed)
    - `KIOSK_ADMIN_TOKEN`: optional secret token required on `POST /api/start`, `POST /api/stop`, and `GET /api/debug/last-events`
+   - `GEMINI_MODEL`: Live model name (default `gemini-3.8-live`)
    - `KIOSK_IDLE_TIMEOUT_SECONDS`: idle reset timeout in seconds (default `90`)
    - `KIOSK_OUTPUT_CHUNK_FRAMES`: speaker output block size in frames (default `2048`)
    - `KIOSK_OUTPUT_LATENCY`: sounddevice latency hint, `low` or `high` (default `low`)
@@ -58,6 +59,8 @@ Start the local server (bound to `127.0.0.1` by default for kiosk security):
 uvicorn server:app --host 127.0.0.1 --port 8000
 ```
 Then open `http://127.0.0.1:8000` in your browser.
+
+To switch back to the previous model for comparison, set `GEMINI_MODEL=gemini-2.5-flash-native-audio-latest` in `.env`, then restart the server.
 
 > To expose on a local branch network (only if required), pass `--host 0.0.0.0` and add the kiosk URL to `ALLOWED_ORIGINS` in `.env`.
 
@@ -103,5 +106,5 @@ saralbranch-voice/
 
 ## Known Limits
 - Audio capture/playback uses `sounddevice` on the host machine running `server.py` (designed for a single-desk branch kiosk).
-- Requires an active internet connection for Gemini Live API calls (`gemini-2.5-flash-native-audio-latest`).
+- Requires an active internet connection for Gemini Live API calls using the configured `GEMINI_MODEL`.
 - SQLite (`slips.db`) is local to the kiosk machine and intended for single-branch desk operation.

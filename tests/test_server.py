@@ -169,6 +169,10 @@ def test_config_prioritizes_selected_english_for_the_first_greeting() -> None:
     assert "Do not default to Hindi when English is selected." in instruction
 
 
+def test_telemetry_reports_the_active_live_model() -> None:
+    assert server.controller.telemetry_payload()["model_name"] == server.MODEL
+
+
 def test_reconnect_config_resumes_and_preserves_a_non_greeting_summary() -> None:
     controller = server.KioskSessionController()
     initial_config = controller._build_config()

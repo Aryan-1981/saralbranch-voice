@@ -19,7 +19,7 @@ from branch_tools import explain_banking_term, generate_handoff_slip
 
 load_dotenv()
 
-MODEL = "gemini-2.5-flash-native-audio-latest"
+MODEL = os.getenv("GEMINI_MODEL", "gemini-3.8-live")
 INPUT_SAMPLE_RATE = 16000
 OUTPUT_SAMPLE_RATE = 24000
 CHANNELS = 1

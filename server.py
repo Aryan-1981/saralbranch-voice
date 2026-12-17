@@ -44,6 +44,7 @@ from voice_kiosk import (
     CHANNELS,
     INPUT_CHUNK_FRAMES,
     INPUT_SAMPLE_RATE,
+    MODEL,
     OUTPUT_CHUNK_FRAMES,
     OUTPUT_LATENCY,
     OUTPUT_SAMPLE_RATE,
@@ -51,8 +52,6 @@ from voice_kiosk import (
     SYSTEM_INSTRUCTION,
     build_realtime_input_config,
 )
-
-MODEL = "gemini-2.5-flash-native-audio-latest"
 
 load_dotenv()
 
@@ -105,6 +104,7 @@ def check_kiosk_readiness() -> tuple[bool, str]:
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
+    logger.info("Gemini Live model configured: %s", MODEL)
     ok, msg = check_kiosk_readiness()
     if not ok:
         controller.status = "error"
@@ -417,6 +417,7 @@ class KioskSessionController:
         counters = get_counters()
         return {
             "type": "telemetry",
+            "model_name": MODEL,
             "latency_ms": self.latency_ms,
             "time_to_first_audio_ms": self.time_to_first_audio_ms,
             "time_to_end_of_speech_ms": self.time_to_end_of_speech_ms,

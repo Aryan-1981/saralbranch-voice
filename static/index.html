@@ -1294,6 +1294,10 @@
             <div class="telemetry-label">Guardrail Counters</div>
             <div class="telemetry-value" id="telGuardrails">PII Masked: 0 | Scam Alerts: 0</div>
           </div>
+          <div class="telemetry-stat">
+            <div class="telemetry-label">Live Model</div>
+            <div class="telemetry-value" id="telModel">--</div>
+          </div>
         </div>
 
         <div class="pipeline-strip" aria-label="Active audio pipeline">
@@ -1352,6 +1356,7 @@
     const telEndSpeech = document.getElementById("telEndSpeech");
     const telNoise = document.getElementById("telNoise");
     const telGuardrails = document.getElementById("telGuardrails");
+    const telModel = document.getElementById("telModel");
     const loadDebugEventsBtn = document.getElementById("loadDebugEventsBtn");
     const debugEventsOutput = document.getElementById("debugEventsOutput");
 
@@ -1471,6 +1476,7 @@
 
     function renderTelemetry(data) {
       if (!data) return;
+      telModel.textContent = data.model_name || "--";
       if (typeof data.latency_ms === "number") {
         telLatency.textContent = `${data.latency_ms} ms`;
       } else {

@@ -35,3 +35,13 @@
 - [x] T6 — Expanded `FakeLiveSession` to script transcripts, audio chunks, interruption, turn completion, tool calls, go-away, and APIError 1007. Verified fallback once, model-tool dedupe, reconnect context/resumption, no mid-call client content, no audio during tool wait, and post-turn ring flush; full pytest output: 51 passed. Server boot/HTTP checks pass.
 - [x] T7 — Added a 50-entry per-visitor event ring, loopback-only `/api/debug/last-events` with optional admin-token enforcement, and collapsed UI debug panel. Records/logs omit transcript text, visitor names, and resumption handles; README now documents terminal lines to copy and audio/VAD tuning. Tests: 52 passed; local boot and HTTP checks pass.
 - [x] T8 — Final review fixed combined audio/`turn_complete` ordering and stopped silence frames from blocking idle preference refreshes; follow-up fixed Hindi name extraction/name-change matching, gates only on actual Live VAD end (transcription-finished can mean a text segment), waits for in-flight audio sends, makes the selected language explicit for greetings, and records session-refresh reasons. Final pytest: 54 passed, compile/whitespace checks passed, and localhost `GET /` plus `/api/debug/last-events` returned HTTP 200. Task commits are kept separate on `fix-voice-stability`.
+
+## Gemini 3.8 Live Migration
+- [x] T1 — Centralized the model setting in `voice_kiosk.py`, exposed it in startup logs/telemetry, and documented `.env` overrides; pytest: 55 passed.
+- [ ] T2 — Verify the installed `google-genai` SDK schema/Live methods against the official Gemini 3.8 Live migration notes and record any differences.
+- [ ] T3 — Build blocking function declarations, preserve audio-only/transcription settings, process all message parts, and apply idle system notes with `turn_complete=False`.
+- [ ] T4 — Revalidate audio gating, API-error recovery, and no-repeat greeting behavior for the migrated Live session.
+- [ ] T5 — Preserve the model-independent slip fallback, manual slip action, and duplicate protection.
+- [ ] T6 — Add model/config, blocking-tool, multi-part, tool-gating, reconnect, greeting, and slip regression tests.
+- [ ] T7 — Update the model migration and troubleshooting documentation.
+- [ ] T8 — Run the complete test suite and boot check, then push `use-gemini-3-8-live`.

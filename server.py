@@ -257,6 +257,8 @@ class KioskSessionController:
         self.latency_ms: int | None = None
         self._active_session: genai.live.AsyncSession | None = None
         self._send_lock: asyncio.Lock | None = None
+        self._refresh_on_idle = False
+        self._noisy_mode = False
 
     def telemetry_payload(self) -> dict[str, Any]:
         counters = get_counters()
@@ -276,27 +278,9 @@ class KioskSessionController:
     async def set_language(self, language: str) -> dict[str, Any]:
         normalized = _normalize_language(language)
         self.language = normalized
-
-        session = self._active_session
-        send_lock = self._send_lock
-        live_updated = False
-        if session is not None and send_lock is not None:
-            note = (
-                f"[SYSTEM NOTE: Switch your spoken language immediately to {normalized} "
-                "for all upcoming replies.]"
-            )
-            try:
-                async with send_lock:
-                    await session.send_client_content(
-                        turns=types.Content(
-                            role="user",
-                            parts=[types.Part.from_text(text=note)],
-                        ),
-                        turn_complete=False,
-                    )
-                live_updated = True
-            except Exception:  # noqa: BLE001
-                live_updated = False
+        update_pending = self.status == "active"
+        if update_pending:
+            self._refresh_on_idle = True
 
         await self.broadcast_telemetry()
         if self.status == "active":
@@ -307,7 +291,8 @@ class KioskSessionController:
         return {
             "ok": True,
             "language": self.language,
-            "live_updated": live_updated,
+            "live_updated": False,
+            "update_pending": update_pending,
         }
 
     async def _set_status(self, status: str, message: str) -> None:
@@ -402,6 +387,11 @@ class KioskSessionController:
                 f"PREFERRED LANGUAGE: Reply primarily in {self.language} unless the visitor "
                 "switches to another language."
             )
+        if self._noisy_mode:
+            instruction += (
+                "\nNOISY BRANCH: Speak slightly louder and more clearly, and keep replies "
+                "to one short sentence."
+            )
         return types.LiveConnectConfig(
             response_modalities=["AUDIO"],
             speech_config=types.SpeechConfig(
@@ -430,8 +420,6 @@ class KioskSessionController:
             api_key=api_key,
             http_options={"api_version": "v1beta"},
         )
-        config = self._build_config()
-
         api_failures = 0
         try:
             while not self._stop_event.is_set():
@@ -441,7 +429,7 @@ class KioskSessionController:
                         f"Connecting to {MODEL} (Aoede voice)...",
                     )
                     started = time.monotonic()
-                    await self._run_single_session(client, config)
+                    await self._run_single_session(client, self._build_config())
                 except genai_errors.APIError as exc:
                     # e.g. WebSocket 1007 from Gemini Live. Recover automatically a few
                     # times in a row instead of ending the visitor's session.
@@ -505,6 +493,8 @@ class KioskSessionController:
         model_busy = False  # True from the model's first output until its turn ends
         tool_response_sent = False
         pause_started: float | None = None
+        session_refresh = asyncio.Event()
+        session_has_activity = False
 
         mic_queue: asyncio.Queue[bytes] = asyncio.Queue(maxsize=50)
         loop = asyncio.get_running_loop()
@@ -613,9 +603,22 @@ class KioskSessionController:
                 )
                 return already_alerted
 
+            def refresh_session_if_idle() -> None:
+                nonlocal session_has_activity
+                if (
+                    self._refresh_on_idle
+                    and not model_busy
+                    and not pause_mic_for_tool
+                    and not session_has_activity
+                ):
+                    self._refresh_on_idle = False
+                    session_refresh.set()
+                    if not mic_queue.full():
+                        mic_queue.put_nowait(b"")
+
             async def telemetry_loop() -> None:
                 nonlocal pending_noise_level, pause_mic_for_tool, model_busy
-                while not self._stop_event.is_set():
+                while not self._stop_event.is_set() and not session_refresh.is_set():
                     # Watchdog: never leave the mic closed forever if a turn_complete is missed.
                     if (
                         (pause_mic_for_tool or model_busy)
@@ -628,37 +631,24 @@ class KioskSessionController:
                         new_level = pending_noise_level
                         pending_noise_level = None
                         await self.broadcast_telemetry()
-                        if (
-                            new_level == "Noisy Branch"
-                            and not ai_speaking
-                            and not model_busy
-                            and not pause_mic_for_tool
-                        ):
-                            note = (
-                                "[SYSTEM NOTE: Background noise is high. Speak slightly "
-                                "louder, clearer, and keep replies to 1 short sentence.]"
-                            )
-                            try:
-                                async with send_lock:
-                                    await session.send_client_content(
-                                        turns=types.Content(
-                                            role="user",
-                                            parts=[types.Part.from_text(text=note)],
-                                        ),
-                                        turn_complete=False,
-                                    )
-                            except Exception:  # noqa: BLE001
-                                pass
+                        noisy_mode = new_level == "Noisy Branch"
+                        if noisy_mode != self._noisy_mode:
+                            self._noisy_mode = noisy_mode
+                            self._refresh_on_idle = True
                     else:
                         await self.broadcast_telemetry()
+                    refresh_session_if_idle()
                     await asyncio.sleep(1.0)
 
             async def send_mic() -> None:
-                nonlocal last_user_audio_ts, awaiting_first_audio
-                while not self._stop_event.is_set():
+                nonlocal last_user_audio_ts, awaiting_first_audio, session_has_activity
+                while not self._stop_event.is_set() and not session_refresh.is_set():
                     pcm_bytes = await mic_queue.get()
-                    if pause_mic_for_tool or ai_speaking or model_busy:
+                    if session_refresh.is_set():
+                        return
+                    if not pcm_bytes or pause_mic_for_tool or ai_speaking or model_busy:
                         continue
+                    session_has_activity = True
                     last_user_audio_ts = time.monotonic()
                     awaiting_first_audio = True
                     async with send_lock:
@@ -677,8 +667,9 @@ class KioskSessionController:
                 nonlocal pause_mic_for_tool, model_busy, tool_response_sent, pause_started
                 nonlocal visitor_turn_buffer, assistant_turn_buffer
                 nonlocal visitor_turn_alerted, assistant_turn_alerted
+                nonlocal session_has_activity
 
-                while not self._stop_event.is_set():
+                while not self._stop_event.is_set() and not session_refresh.is_set():
                     async for response in session.receive():
                         server_content = response.server_content
                         if getattr(response, "go_away", None):
@@ -727,6 +718,7 @@ class KioskSessionController:
                                 if not model_busy:
                                     model_busy = True
                                     pause_started = time.monotonic()
+                                session_has_activity = True
                                 assistant_turn_alerted = await flush_transcript(
                                     speaker="assistant",
                                     raw_text=assistant_turn_buffer,
@@ -765,6 +757,8 @@ class KioskSessionController:
                                     pause_mic_for_tool = False
                                     model_busy = False
                                     tool_response_sent = False
+                                    session_has_activity = False
+                                    refresh_session_if_idle()
 
                             if server_content.model_turn:
                                 for part in server_content.model_turn.parts:
@@ -855,7 +849,23 @@ class KioskSessionController:
                         callback=out_callback,
                     ),
                 ):
-                    await asyncio.gather(send_mic(), receive_audio(), telemetry_loop())
+                    workers = [
+                        asyncio.create_task(send_mic()),
+                        asyncio.create_task(receive_audio()),
+                        asyncio.create_task(telemetry_loop()),
+                    ]
+                    _, pending = await asyncio.wait(
+                        workers,
+                        return_when=asyncio.FIRST_COMPLETED,
+                    )
+                    for worker in pending:
+                        worker.cancel()
+                    results = await asyncio.gather(*workers, return_exceptions=True)
+                    for result in results:
+                        if isinstance(result, BaseException) and not isinstance(
+                            result, asyncio.CancelledError
+                        ):
+                            raise result
             finally:
                 self._active_session = None
                 self._send_lock = None

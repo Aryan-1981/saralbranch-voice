@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 from fastapi.testclient import TestClient
 import pytest
@@ -36,6 +37,19 @@ def test_language_validation_accepts_supported(client: TestClient, good_lang: st
     r = client.post("/api/language", json={"language": good_lang})
     assert r.status_code == 200
     assert r.json()["language"] == good_lang
+
+
+def test_language_change_defers_live_update_without_client_content() -> None:
+    controller = server.KioskSessionController()
+    controller.status = "active"
+    session = type("FakeSession", (), {"send_client_content": AsyncMock()})()
+    controller._active_session = session
+
+    result = asyncio.run(controller.set_language("Hindi"))
+
+    session.send_client_content.assert_not_awaited()
+    assert result["update_pending"] is True
+    assert controller._refresh_on_idle is True
 
 
 def test_origin_rejection_post_and_websocket(client: TestClient) -> None:

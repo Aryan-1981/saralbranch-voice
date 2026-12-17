@@ -190,7 +190,7 @@ def test_ring_buffer_audio_is_sent_after_model_turn_completes(
     controller._stop_event = asyncio.Event()
     mic_audio = server.np.full(
         (server.INPUT_CHUNK_FRAMES, 1),
-        1000,
+        3000,
         dtype=server.np.int16,
     )
 
@@ -262,10 +262,7 @@ def test_fake_live_audio_chunk_reaches_the_output_callback(
 
     session = FakeLiveSession(
         controller,
-        [
-            _live_message(model_turn=model_turn),
-            _live_message(turn_complete=True),
-        ],
+        [_live_message(model_turn=model_turn, turn_complete=True)],
         message_hook=play_audio_chunk,
     )
     fake_client = SimpleNamespace(

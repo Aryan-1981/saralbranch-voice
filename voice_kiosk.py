@@ -97,6 +97,22 @@ SYSTEM_INSTRUCTION = (
 )
 
 
+def build_tools() -> list[types.Tool]:
+    declarations = [
+        types.FunctionDeclaration.from_callable_with_api_option(
+            callable=explain_banking_term,
+            behavior=types.Behavior.BLOCKING,
+            use_json_schema=True,
+        ),
+        types.FunctionDeclaration.from_callable_with_api_option(
+            callable=generate_handoff_slip,
+            behavior=types.Behavior.BLOCKING,
+            use_json_schema=True,
+        ),
+    ]
+    return [types.Tool(function_declarations=declarations)]
+
+
 def build_live_config() -> types.LiveConnectConfig:
     return types.LiveConnectConfig(
         response_modalities=["AUDIO"],
@@ -108,7 +124,7 @@ def build_live_config() -> types.LiveConnectConfig:
         system_instruction=types.Content(
             parts=[types.Part.from_text(text=SYSTEM_INSTRUCTION)]
         ),
-        tools=[explain_banking_term, generate_handoff_slip],
+        tools=build_tools(),
         input_audio_transcription=types.AudioTranscriptionConfig(),
         output_audio_transcription=types.AudioTranscriptionConfig(),
         realtime_input_config=build_realtime_input_config(),

@@ -51,6 +51,7 @@ from voice_kiosk import (
     PREBUFFER_BYTES,
     SYSTEM_INSTRUCTION,
     build_realtime_input_config,
+    build_tools,
 )
 
 load_dotenv()
@@ -386,8 +387,7 @@ class KioskSessionController:
         self.time_to_end_of_speech_ms: int | None = None
         self._active_session: genai.live.AsyncSession | None = None
         self._send_lock: asyncio.Lock | None = None
-        self._refresh_on_idle = False
-        self._refresh_reasons: set[str] = set()
+        self._pending_system_notes: dict[str, str] = {}
         self._noisy_mode = False
         self._session_resumption_handle: str | None = None
         self._has_connected_session = False
@@ -436,8 +436,12 @@ class KioskSessionController:
         self.language = normalized
         update_pending = self.status == "active"
         if update_pending:
-            self._refresh_on_idle = True
-            self._refresh_reasons.add("language")
+            self._queue_system_note(
+                "language",
+                f"[SYSTEM NOTE: The selected visitor language is now {self.language}. "
+                "Continue in that language unless the visitor clearly switches to Hindi, "
+                "Hinglish, or English. Do not speak this note aloud.]",
+            )
 
         await self.broadcast_telemetry()
         if self.status == "active":
@@ -451,6 +455,10 @@ class KioskSessionController:
             "live_updated": False,
             "update_pending": update_pending,
         }
+
+    def _queue_system_note(self, category: str, text: str) -> None:
+        self._pending_system_notes[category] = text
+        self.record_event("system_note_queued", category=category)
 
     async def _set_status(self, status: str, message: str) -> None:
         self.status = status
@@ -534,8 +542,7 @@ class KioskSessionController:
             self._last_slip_at = None
             self._session_resumption_handle = None
             self._has_connected_session = False
-            self._refresh_on_idle = False
-            self._refresh_reasons.clear()
+            self._pending_system_notes.clear()
             with self._events_lock:
                 self._events.clear()
             self.record_event("visitor_reset")
@@ -668,7 +675,7 @@ class KioskSessionController:
             system_instruction=types.Content(
                 parts=[types.Part.from_text(text=instruction)]
             ),
-            tools=[explain_banking_term, generate_handoff_slip],
+            tools=build_tools(),
             input_audio_transcription=types.AudioTranscriptionConfig(),
             output_audio_transcription=types.AudioTranscriptionConfig(),
             realtime_input_config=build_realtime_input_config(),
@@ -984,20 +991,32 @@ class KioskSessionController:
                     slip["service_type"],
                 )
 
-            def refresh_session_if_idle() -> None:
-                if (
-                    self._refresh_on_idle
-                    and not model_busy
+            def model_is_idle() -> bool:
+                return (
+                    not model_busy
                     and not pause_mic_for_tool
+                    and not ai_speaking
                     and not user_activity_active()
-                ):
-                    self._refresh_on_idle = False
-                    reasons = sorted(self._refresh_reasons) or ["unspecified"]
-                    self._refresh_reasons.clear()
-                    self.record_event("session_refresh", reasons=reasons)
-                    session_refresh.set()
-                    if not mic_queue.full():
-                        mic_queue.put_nowait((b"", False))
+                )
+
+            async def send_pending_system_note() -> None:
+                if not self._pending_system_notes or not model_is_idle():
+                    return
+                category, note = next(iter(self._pending_system_notes.items()))
+                async with send_lock:
+                    if not model_is_idle():
+                        return
+                    await session.send_client_content(
+                        turns=types.Content(
+                            role="user",
+                            parts=[types.Part.from_text(text=note)],
+                        ),
+                        turn_complete=False,
+                    )
+                if self._pending_system_notes.get(category) == note:
+                    self._pending_system_notes.pop(category)
+                self.record_event("client_content_note_sent", category=category)
+                logger.info("Live context note sent while idle: category=%s", category)
 
             async def telemetry_loop() -> None:
                 nonlocal pending_noise_level, pause_mic_for_tool, model_busy
@@ -1026,11 +1045,19 @@ class KioskSessionController:
                         noisy_mode = new_level == "Noisy Branch"
                         if noisy_mode != self._noisy_mode:
                             self._noisy_mode = noisy_mode
-                            self._refresh_on_idle = True
-                            self._refresh_reasons.add("noise")
+                            noise_instruction = (
+                                "The branch is noisy. Speak slightly louder and more clearly, "
+                                "and keep replies to one short sentence."
+                                if noisy_mode
+                                else "The branch is quiet. Use a normal clear speaking volume."
+                            )
+                            self._queue_system_note(
+                                "noise",
+                                f"[SYSTEM NOTE: {noise_instruction} Do not speak this note aloud.]",
+                            )
                     else:
                         await self.broadcast_telemetry()
-                    refresh_session_if_idle()
+                    await send_pending_system_note()
                     await asyncio.sleep(1.0)
 
             async def send_mic() -> None:
@@ -1275,7 +1302,6 @@ class KioskSessionController:
                                     tool_response_sent = False
                                     clear_user_activity()
                                     flush_input_ring_buffer()
-                                    refresh_session_if_idle()
 
                         if response.tool_call:
                             function_responses: list[types.FunctionResponse] = []
@@ -1355,6 +1381,7 @@ class KioskSessionController:
                             slip_tool_called_this_turn = False
                         elif interrupted_received:
                             slip_tool_called_this_turn = False
+                        await send_pending_system_note()
 
             try:
                 with (

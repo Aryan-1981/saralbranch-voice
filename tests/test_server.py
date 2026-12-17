@@ -6,7 +6,7 @@ import asyncio
 import json
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 import pytest
@@ -148,15 +148,67 @@ def test_language_validation_accepts_supported(client: TestClient, good_lang: st
 def test_language_change_defers_live_update_without_client_content() -> None:
     controller = server.KioskSessionController()
     controller.status = "active"
-    session = type("FakeSession", (), {"send_client_content": AsyncMock()})()
-    controller._active_session = session
 
     result = asyncio.run(controller.set_language("Hindi"))
 
-    session.send_client_content.assert_not_awaited()
     assert result["update_pending"] is True
-    assert controller._refresh_on_idle is True
-    assert controller._refresh_reasons == {"language"}
+    assert "Hindi" in controller._pending_system_notes["language"]
+
+
+def test_live_config_declares_both_tools_blocking() -> None:
+    config = server.controller._build_config()
+    declarations = config.tools[0].function_declarations
+
+    assert {declaration.name for declaration in declarations} == {
+        "explain_banking_term",
+        "generate_handoff_slip",
+    }
+    assert all(
+        declaration.behavior == server.types.Behavior.BLOCKING
+        for declaration in declarations
+    )
+
+
+def test_language_context_update_waits_until_model_turn_is_idle(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(branch_tools, "DB_PATH", tmp_path / "fake_live_language_note.db")
+    FakeAudioStream.input_callbacks.clear()
+    FakeAudioStream.output_callbacks.clear()
+    controller = server.KioskSessionController()
+    controller._stop_event = asyncio.Event()
+
+    async def verify_idle_update(message) -> None:
+        if message.server_content.output_transcription:
+            await controller.set_language("Hindi")
+            await asyncio.sleep(1.05)
+            assert session.client_content_calls == []
+        if message.server_content.turn_complete:
+            assert len(session.client_content_calls) == 1
+
+    session = FakeLiveSession(
+        controller,
+        [
+            _live_message(output_text="One moment."),
+            _live_message(turn_complete=True),
+        ],
+        message_hook=verify_idle_update,
+    )
+    fake_client = SimpleNamespace(
+        aio=SimpleNamespace(
+            live=SimpleNamespace(connect=lambda **kwargs: session)
+        )
+    )
+    with (
+        patch.object(server.sd, "InputStream", FakeAudioStream),
+        patch.object(server.sd, "OutputStream", FakeAudioStream),
+    ):
+        asyncio.run(controller._run_single_session(fake_client, None))
+
+    update = session.client_content_calls[0]
+    assert update["turn_complete"] is False
+    assert update["turns"].role == "user"
+    assert "Hindi" in update["turns"].parts[0].text
 
 
 def test_config_prioritizes_selected_english_for_the_first_greeting() -> None:
@@ -322,32 +374,47 @@ def test_fake_live_audio_chunk_reaches_the_output_callback(
     FakeAudioStream.output_callbacks.clear()
     controller = server.KioskSessionController()
     controller._stop_event = asyncio.Event()
-    audio_data = server.np.full(4096, 100, dtype=server.np.int16).tobytes()
+    audio_chunks = [
+        server.np.full(2048, sample, dtype=server.np.int16).tobytes()
+        for sample in (100, 200)
+    ]
     model_turn = SimpleNamespace(
         parts=[
             SimpleNamespace(
-                inline_data=SimpleNamespace(data=audio_data),
+                inline_data=SimpleNamespace(data=audio_chunk),
             )
+            for audio_chunk in audio_chunks
         ]
     )
+    events: list[dict[str, object]] = []
 
     async def play_audio_chunk(message) -> None:
         if message.server_content.model_turn:
-            output = server.np.zeros(
-                (server.OUTPUT_CHUNK_FRAMES, 1),
-                dtype=server.np.int16,
-            )
-            FakeAudioStream.output_callbacks[0](
-                output,
-                server.OUTPUT_CHUNK_FRAMES,
-                None,
-                None,
-            )
-            assert output.any()
+            for _ in audio_chunks:
+                output = server.np.zeros(
+                    (server.OUTPUT_CHUNK_FRAMES, 1),
+                    dtype=server.np.int16,
+                )
+                FakeAudioStream.output_callbacks[0](
+                    output,
+                    server.OUTPUT_CHUNK_FRAMES,
+                    None,
+                    None,
+                )
+                assert output.any()
+
+    async def capture_event(event: dict[str, object]) -> None:
+        events.append(event)
 
     session = FakeLiveSession(
         controller,
-        [_live_message(model_turn=model_turn, turn_complete=True)],
+        [
+            _live_message(
+                output_text="I heard your request.",
+                model_turn=model_turn,
+                turn_complete=True,
+            )
+        ],
         message_hook=play_audio_chunk,
     )
     fake_client = SimpleNamespace(
@@ -358,8 +425,15 @@ def test_fake_live_audio_chunk_reaches_the_output_callback(
     with (
         patch.object(server.sd, "InputStream", FakeAudioStream),
         patch.object(server.sd, "OutputStream", FakeAudioStream),
+        patch.object(server.manager, "broadcast", capture_event),
     ):
         asyncio.run(controller._run_single_session(fake_client, None))
+    assert any(
+        event.get("type") == "transcript"
+        and event.get("speaker") == "assistant"
+        and event.get("text") == "I heard your request."
+        for event in events
+    )
 
 
 def test_no_mic_audio_is_sent_while_tool_response_is_pending(

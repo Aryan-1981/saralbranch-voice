@@ -43,9 +43,10 @@ A gentle, senior-friendly voice banking kiosk powered by **FastAPI** and **Gemin
    - `KIOSK_OUTPUT_CHUNK_FRAMES`: speaker output block size in frames (default `2048`)
    - `KIOSK_OUTPUT_LATENCY`: sounddevice latency hint, `low` or `high` (default `low`)
    - `KIOSK_PREBUFFER_MS`: output jitter prebuffer in milliseconds (default `150`)
-   - `KIOSK_END_OF_SPEECH_SILENCE_MS`: VAD silence needed to end a turn (default `500`)
-   - `KIOSK_END_OF_SPEECH_SENSITIVITY` and `KIOSK_START_OF_SPEECH_SENSITIVITY`: `LOW` or `HIGH` (both default `HIGH`)
-   - `KIOSK_PREFIX_PADDING_MS`: audio retained before speech detection (default `250`)
+   - `KIOSK_ECHO_GUARD_TAIL_MS`: keep mic input closed after playback ends (default `600`)
+   - `KIOSK_END_OF_SPEECH_SILENCE_MS`: VAD silence needed to end a turn (default `1000`)
+   - `KIOSK_END_OF_SPEECH_SENSITIVITY` and `KIOSK_START_OF_SPEECH_SENSITIVITY`: `LOW` or `HIGH` (both default `LOW`)
+   - `KIOSK_PREFIX_PADDING_MS`: audio retained before speech detection (default `300`)
 
 ## Microphone Permissions
 - **macOS**: *System Settings → Privacy & Security → Microphone* — allow your terminal app (Terminal / iTerm2 / VS Code).
@@ -80,7 +81,13 @@ curl -H "Authorization: Bearer <KIOSK_ADMIN_TOKEN>" http://127.0.0.1:8000/api/de
 
 When reporting a failed voice turn, copy the terminal lines from a few seconds before the utterance through the result, especially `EVENT interrupted`, `EVENT turn_complete`, `EVENT tool_call received`, `Tool call from model`, `Slip tool result`, `EVENT go_away`, and any `Gemini API error`/reconnect lines. Include the configured model shown at startup or in **Live Model** telemetry. In the Debug event list, include `visitor_voice_activity_end`, `system_note_queued`, and `client_content_note_sent` entries if present. Transcript-finished events can mark individual text segments; they do not necessarily mean the visitor has finished speaking. Include the approximate time and whether a slip/token appeared. The diagnostic event list omits transcript text and visitor names. Never copy `.env`, API keys, admin tokens, or unredacted visitor details.
 
-If speech is cut off too late or early, note the configured VAD silence and sensitivity values above. If speaker output crackles, report the output chunk size and latency setting; the output jitter prebuffer remains enabled to reduce underruns.
+### Echo and turn-taking
+
+The server discards microphone frames while Gemini audio is arriving, buffered, playing, and for the configured tail after playback ends. Frames captured during that interval are not replayed later. Use headphones, or place the speaker far from the microphone; the kiosk also shows this reminder below **Start**.
+
+To extend or shorten the post-playback guard, set `KIOSK_ECHO_GUARD_TAIL_MS` in `.env` (for example, `800`) and restart the server. To give visitors longer pauses, adjust `KIOSK_END_OF_SPEECH_SILENCE_MS` in `.env` (default `1000`, recommended range `900`–`1200` ms). `KIOSK_START_OF_SPEECH_SENSITIVITY=LOW` filters less-certain starts, and `KIOSK_PREFIX_PADDING_MS` (default `300`) preserves the first syllable. Restart the server after changing these values. Longer silence detection can increase response latency.
+
+If speech is cut off too late or early, include the configured VAD silence and sensitivity values when reporting it. If speaker output crackles, report the output chunk size and latency setting; the output jitter prebuffer remains enabled to reduce underruns.
 
 ## 2-Minute Demo Script
 1. **Start & Language**: Open `http://127.0.0.1:8000`, keep **Hinglish** (or switch to **Hindi** / **English**), and click **Bolna Shuru Karein (Start Session)**.

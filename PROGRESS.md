@@ -38,7 +38,7 @@
 
 ## Gemini 3.8 Live Migration
 - [x] T1 — Centralized the model setting in `voice_kiosk.py`, exposed it in startup logs/telemetry, and documented `.env` overrides; pytest: 55 passed.
-- [ ] T2 — Verify the installed `google-genai` SDK schema/Live methods against the official Gemini 3.8 Live migration notes and record any differences.
+- [x] T2 — Verified pinned `google-genai==3.9.0` has BLOCKING/NON_BLOCKING, response scheduling, resumption, context compression, both transcription fields, and realtime input config; no upgrade needed. The SDK enum is `INTERRUPT` (official page says `INTERRUPTED`), which is irrelevant for our blocking tools; docs also now recommend `gemini-live-1` for production while 3.8 remains stable/default. pytest: 55 passed.
 - [ ] T3 — Build blocking function declarations, preserve audio-only/transcription settings, process all message parts, and apply idle system notes with `turn_complete=False`.
 - [ ] T4 — Revalidate audio gating, API-error recovery, and no-repeat greeting behavior for the migrated Live session.
 - [ ] T5 — Preserve the model-independent slip fallback, manual slip action, and duplicate protection.

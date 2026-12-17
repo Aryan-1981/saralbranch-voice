@@ -29,7 +29,7 @@
 ## Voice Stability Fix
 - [x] T1 — Confirmed with FakeLiveSession that a slip transcript plus `turn_complete` and no tool call leaves the slip absent; installed `live.py` warns that interleaving `send_client_content` and realtime input can cause unexpected results, exposes audio end-of-stream and separate generation/turn completion events, and defines VAD, resumption, and context-compression config fields.
 - [x] T2 — Removed all mid-call `send_client_content`; language/noise changes now rebuild the system instruction and reconnect only when idle. Chosen because SDK `send_realtime_input(text=...)` is accepted by the generic method but its docs do not establish native-audio model support; pytest (41 passed) and local boot/HTTP checks passed.
-- [ ] T3 — Add transcript-based slip fallback, create-slip endpoint/button, confirmed name, and deduplication.
+- [x] T3 — Added Hindi/Hinglish/English name/service detection, fallback on slip intent/cutoff/end-of-turn and reconnect errors, shared 30-second per-session dedupe, origin-checked `POST /api/slip`, and visible name confirmation/Create my slip UI. Fake cutoff session, endpoint/origin/dedupe tests pass (43 total); server boot/HTTP checks pass.
 - [ ] T4 — Preserve visitor context across reconnects and avoid repeating the greeting.
 - [ ] T5 — Tune speech detection/playback, retain one second of early visitor audio safely, and add timing telemetry.
 - [ ] T6 — Add FakeLiveSession regression tests for fallback, tools, reconnects, and mic buffering/gating.

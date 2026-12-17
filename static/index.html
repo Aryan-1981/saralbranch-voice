@@ -636,6 +636,24 @@
       transition: all 0.2s ease;
     }
 
+    .btn-create-slip {
+      width: 100%;
+      border: 2px solid var(--primary);
+      background: var(--primary);
+      color: #FFFFFF;
+      border-radius: 14px;
+      min-height: 52px;
+      padding: 14px 20px;
+      font-size: 1.1rem;
+      font-weight: 800;
+      cursor: pointer;
+    }
+
+    .btn-create-slip:disabled {
+      opacity: 0.65;
+      cursor: wait;
+    }
+
     .btn-print:hover {
       background: var(--primary);
       color: #FFFFFF;
@@ -1150,7 +1168,7 @@
         <div class="card-header right-panel-header">
           <div>
             <h2 class="card-title">Warm Desk Briefing Slip</h2>
-            <p class="card-caption">Auto-filled when ShaktiSaathi prepares your counter token</p>
+            <p class="card-caption">Confirm the detected name or create your slip here</p>
           </div>
         </div>
 
@@ -1199,6 +1217,10 @@
             </div>
 
             <div class="slip-meta" id="slipMeta">Ready to print for priority assistance</div>
+
+            <button class="btn-create-slip" id="createSlipBtn" type="button">
+              Create my slip
+            </button>
 
             <button class="btn-print" id="printBtn" type="button">
               🖨 Print / Save Token
@@ -1273,6 +1295,7 @@
     const chatFeed = document.getElementById("chatFeed");
     const emptyChat = document.getElementById("emptyChat");
     const printBtn = document.getElementById("printBtn");
+    const createSlipBtn = document.getElementById("createSlipBtn");
     const noisyBadge = document.getElementById("noisyBadge");
     const telemetryDrawer = document.getElementById("telemetryDrawer");
     const telemetryToggle = document.getElementById("telemetryToggle");
@@ -1412,6 +1435,23 @@
 
     printBtn.addEventListener("click", () => {
       window.print();
+    });
+
+    createSlipBtn.addEventListener("click", async () => {
+      createSlipBtn.disabled = true;
+      slipMeta.textContent = "Creating your slip…";
+      try {
+        const response = await fetch("/api/slip", { method: "POST" });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) {
+          throw new Error(data.detail || "Could not create the slip.");
+        }
+        renderSlip(data.slip);
+      } catch (error) {
+        slipMeta.textContent = error.message || "Could not create the slip.";
+      } finally {
+        createSlipBtn.disabled = false;
+      }
     });
 
     function updateShieldBadge(triggerCount) {
@@ -1555,6 +1595,17 @@
       if (slip.generated_at) {
         const dt = new Date(slip.generated_at);
         slipMeta.textContent = `Updated ${dt.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })} • Service: ${(slip.service_type || "").toUpperCase()}`;
+      }
+    }
+
+    function renderVisitorDetails(details) {
+      if (!details || !details.visitor_name) return;
+      slipVisitor.textContent = details.visitor_name;
+      if (details.issue_summary) {
+        slipSummary.textContent = details.issue_summary;
+      }
+      if (slipToken.textContent === "—") {
+        slipMeta.textContent = `Please confirm the name: ${details.visitor_name}`;
       }
     }
 
@@ -1714,6 +1765,8 @@
         } else if (data.type === "transcript") {
           upsertTranscript(data.speaker, data.text, data.masked, data.turn_complete);
           resetIdleTimer();
+        } else if (data.type === "visitor_details") {
+          renderVisitorDetails(data);
         } else if (data.type === "safety_alert") {
           scamBannerText.textContent = data.warning || "Sensitive information detected and masked.";
           scamBanner.classList.add("visible");

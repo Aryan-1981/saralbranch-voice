@@ -10,6 +10,7 @@ import json
 import logging
 import os
 from pathlib import Path
+import re
 import threading
 import time
 from typing import Any
@@ -29,6 +30,8 @@ import sounddevice as sd
 from websockets.exceptions import ConnectionClosed
 
 from branch_tools import (
+    SERVICE_ALIASES,
+    SERVICE_ROUTING,
     explain_banking_term,
     generate_handoff_slip,
     get_latest_slip,
@@ -196,6 +199,106 @@ def _normalize_language(language: str) -> str:
     return normalized
 
 
+_SERVICE_KEYWORDS: dict[str, tuple[str, ...]] = {
+    "dob-name-change": (
+        "नाम बदलवाना",
+        "नाम बदलना",
+        "नाम में सुधार",
+        "नाम चेंज",
+        "naam change",
+        "naam badalna",
+        "name change",
+        "change my name",
+        "dob change",
+        "date of birth change",
+        "जन्म तिथि बदलना",
+        "dob-name-change",
+    ),
+    "address-change": (
+        "address change",
+        "change address",
+        "पता बदलना",
+        "पता बदलवाना",
+        "address update",
+    ),
+    "cheque-book": (
+        "cheque book",
+        "check book",
+        "cheque-book",
+        "चेक बुक",
+        "चेकबुक",
+    ),
+    "lost-card-or-passbook": (
+        "lost card",
+        "card lost",
+        "lost passbook",
+        "खोया कार्ड",
+        "खोई पासबुक",
+        "गुम कार्ड",
+        "कार्ड खो गया",
+    ),
+    "auto-debit": ("auto debit", "auto-debit", "ऑटो डेबिट", "मैंडेट"),
+    "account-opening": (
+        "open account",
+        "account opening",
+        "नया खाता",
+        "खाता खोलना",
+    ),
+    "passbook": ("passbook", "पासबुक"),
+    "deposit": ("deposit", "जमा करना", "पैसे जमा"),
+    "kyc": ("kyc", "केवाईसी"),
+    "loan-enquiry": ("loan", "लोन", "ऋण"),
+    "fd-rd": (
+        "fixed deposit",
+        "recurring deposit",
+        "fd",
+        "rd",
+        "एफडी",
+        "आरडी",
+    ),
+}
+
+
+def _detect_service(text: str) -> str | None:
+    for service_type, keywords in _SERVICE_KEYWORDS.items():
+        for keyword in keywords:
+            expression = re.escape(keyword).replace(r"\ ", r"\s+")
+            if re.search(rf"(?<!\w){expression}(?!\w)", text, re.IGNORECASE):
+                return service_type
+    for alias, service_type in SERVICE_ALIASES.items():
+        expression = r"[-\s]?".join(re.escape(part) for part in alias.split("-"))
+        if re.search(rf"(?<!\w){expression}(?!\w)", text, re.IGNORECASE):
+            return service_type
+    return None
+
+
+def _normalize_service_type(service_type: str) -> str | None:
+    key = service_type.strip().casefold().replace("_", "-").replace(" ", "-")
+    key = SERVICE_ALIASES.get(key, key)
+    return key if key in SERVICE_ROUTING else None
+
+
+def _extract_visitor_name(text: str) -> str | None:
+    patterns = (
+        r"\b(?:my name is|mera naam|meri naam|naam hai)\s+(.+?)(?=\s+(?:hai|hain|hoon|hun|is)\b|[,।.!?]|$)",
+        r"मेरा\s+नाम\s+(.+?)(?=\s+(?:है|हैं|हूँ|हूं)\b|[,।.!?]|$)",
+    )
+    for pattern in patterns:
+        match = re.search(pattern, text, re.IGNORECASE)
+        if not match:
+            continue
+        name = " ".join(match.group(1).strip(" .,-").split()[:4])
+        if not name or name.casefold() in {
+            "change karwana",
+            "change karna",
+            "बदलवाना",
+            "बदलना",
+        }:
+            continue
+        return name
+    return None
+
+
 class StartRequest(BaseModel):
     language: str | None = None
 
@@ -259,6 +362,11 @@ class KioskSessionController:
         self._send_lock: asyncio.Lock | None = None
         self._refresh_on_idle = False
         self._noisy_mode = False
+        self.visitor_name: str | None = None
+        self.requested_service: str | None = None
+        self.issue_summary: str | None = None
+        self._last_slip_signature: tuple[str, str, str] | None = None
+        self._last_slip_at: float | None = None
 
     def telemetry_payload(self) -> dict[str, Any]:
         counters = get_counters()
@@ -368,6 +476,11 @@ class KioskSessionController:
             self.latest_slip = None
             self.latency_ms = None
             self.session_id = uuid.uuid4().hex[:12]
+            self.visitor_name = None
+            self.requested_service = None
+            self.issue_summary = None
+            self._last_slip_signature = None
+            self._last_slip_at = None
         await manager.broadcast(
             {
                 "type": "visitor_reset",
@@ -378,6 +491,68 @@ class KioskSessionController:
         await self.broadcast_telemetry()
         await self._set_status("idle", "Ready for next visitor (नए ग्राहक के लिए तैयार)")
         return {"ok": True, "session_id": self.session_id}
+
+    def remember_visitor_details(self, transcript: str) -> dict[str, str] | None:
+        updated = False
+        name = _extract_visitor_name(transcript)
+        if name and name != self.visitor_name:
+            self.visitor_name = name
+            updated = True
+
+        service_type = _detect_service(transcript)
+        if service_type and service_type != self.requested_service:
+            self.requested_service = service_type
+            description = SERVICE_ROUTING[service_type]["description"]
+            self.issue_summary = description.get(self.language) or description["English"]
+            updated = True
+
+        if not updated or not self.visitor_name:
+            return None
+        return {
+            "visitor_name": self.visitor_name,
+            "service_type": self.requested_service or "",
+            "issue_summary": self.issue_summary or "",
+        }
+
+    async def create_slip(
+        self,
+        visitor_name: str | None = None,
+        service_type: str | None = None,
+        issue_summary: str | None = None,
+    ) -> dict[str, Any]:
+        name = (visitor_name or self.visitor_name or "").strip()
+        requested = (service_type or self.requested_service or "").strip()
+        key = _normalize_service_type(requested)
+        if not name or key is None:
+            raise ValueError("A detected visitor name and supported service are required.")
+
+        signature = (self.session_id, name.casefold(), key)
+        now = time.monotonic()
+        if (
+            self._last_slip_signature == signature
+            and self._last_slip_at is not None
+            and now - self._last_slip_at < 30
+            and self.latest_slip is not None
+        ):
+            return self.latest_slip
+
+        summary = issue_summary or self.issue_summary or SERVICE_ROUTING[key]["description"].get(
+            self.language,
+            SERVICE_ROUTING[key]["description"]["English"],
+        )
+        result = generate_handoff_slip(
+            visitor_name=name,
+            service_type=key,
+            issue_summary=summary,
+            language=self.language,
+            session_id=self.session_id,
+        )
+        slip = json.loads(result)
+        self.latest_slip = slip
+        self._last_slip_signature = signature
+        self._last_slip_at = now
+        await manager.broadcast({"type": "handoff_slip", "data": slip})
+        return slip
 
     def _build_config(self) -> types.LiveConnectConfig:
         instruction = SYSTEM_INSTRUCTION
@@ -435,6 +610,8 @@ class KioskSessionController:
                     # times in a row instead of ending the visitor's session.
                     if self._stop_event.is_set():
                         break
+                    if self.visitor_name and self.requested_service:
+                        await self.create_slip()
                     if time.monotonic() - started > 30:
                         api_failures = 0
                     api_failures += 1
@@ -449,6 +626,8 @@ class KioskSessionController:
                 except ConnectionClosed:
                     if self._stop_event.is_set():
                         break
+                    if self.visitor_name and self.requested_service:
+                        await self.create_slip()
                     logger.warning("Gemini Live WebSocket closed; reconnecting...")
                     await self._set_status(
                         "connecting",
@@ -563,6 +742,7 @@ class KioskSessionController:
             assistant_turn_buffer = ""
             visitor_turn_alerted = False
             assistant_turn_alerted = False
+            slip_tool_called_this_turn = False
 
             async def flush_transcript(
                 speaker: str,
@@ -572,6 +752,12 @@ class KioskSessionController:
             ) -> bool:
                 if not raw_text.strip():
                     return already_alerted
+                if speaker == "visitor":
+                    visitor_details = self.remember_visitor_details(raw_text)
+                    if visitor_details:
+                        await manager.broadcast(
+                            {"type": "visitor_details", **visitor_details}
+                        )
                 masked_text, alert_triggered, warning = sanitize_transcript(
                     raw_text,
                     count_events=not already_alerted,
@@ -603,6 +789,27 @@ class KioskSessionController:
                 )
                 return already_alerted
 
+            async def maybe_create_fallback_slip(*, force: bool) -> None:
+                nonlocal slip_tool_called_this_turn
+                if (
+                    slip_tool_called_this_turn
+                    or not self.visitor_name
+                    or not self.requested_service
+                ):
+                    return
+                assistant_mentioned_slip = re.search(
+                    r"\bslip\b|स्लिप", assistant_turn_buffer, re.IGNORECASE
+                )
+                if not force and not assistant_mentioned_slip:
+                    return
+                slip = await self.create_slip()
+                slip_tool_called_this_turn = True
+                logger.info(
+                    "Fallback slip result: token=%s service=%s",
+                    slip["token"],
+                    slip["service_type"],
+                )
+
             def refresh_session_if_idle() -> None:
                 nonlocal session_has_activity
                 if (
@@ -625,6 +832,7 @@ class KioskSessionController:
                         and pause_started is not None
                         and time.monotonic() - pause_started > 20
                     ):
+                        await maybe_create_fallback_slip(force=True)
                         pause_mic_for_tool = False
                         model_busy = False
                     if pending_noise_level is not None:
@@ -668,12 +876,28 @@ class KioskSessionController:
                 nonlocal visitor_turn_buffer, assistant_turn_buffer
                 nonlocal visitor_turn_alerted, assistant_turn_alerted
                 nonlocal session_has_activity
+                nonlocal slip_tool_called_this_turn
 
                 while not self._stop_event.is_set() and not session_refresh.is_set():
                     async for response in session.receive():
                         server_content = response.server_content
+                        turn_complete_received = bool(
+                            server_content and server_content.turn_complete
+                        )
+                        interrupted_received = bool(
+                            server_content and server_content.interrupted
+                        )
+                        slip_tool_requested = bool(
+                            response.tool_call
+                            and any(
+                                fc.name == "generate_handoff_slip"
+                                for fc in response.tool_call.function_calls
+                            )
+                        )
                         if getattr(response, "go_away", None):
                             logger.warning("EVENT go_away from Gemini: %s", response.go_away)
+                            if not slip_tool_requested:
+                                await maybe_create_fallback_slip(force=True)
                         if server_content and server_content.interrupted:
                             logger.info("EVENT interrupted (model reply was cut off)")
                         if server_content and server_content.turn_complete:
@@ -725,6 +949,18 @@ class KioskSessionController:
                                     turn_complete=False,
                                     already_alerted=assistant_turn_alerted,
                                 )
+                                if (
+                                    not slip_tool_requested
+                                    and re.search(
+                                        r"\bslip\b|स्लिप",
+                                        assistant_turn_buffer,
+                                        re.IGNORECASE,
+                                    )
+                                ):
+                                    await maybe_create_fallback_slip(force=False)
+
+                            if interrupted_received and not slip_tool_requested:
+                                await maybe_create_fallback_slip(force=True)
 
                             if server_content.turn_complete:
                                 if visitor_turn_buffer.strip():
@@ -740,6 +976,10 @@ class KioskSessionController:
                                         raw_text=assistant_turn_buffer,
                                         turn_complete=True,
                                         already_alerted=assistant_turn_alerted,
+                                    )
+                                if not slip_tool_requested:
+                                    await maybe_create_fallback_slip(
+                                        force=True
                                     )
                                 visitor_turn_buffer = ""
                                 assistant_turn_buffer = ""
@@ -792,29 +1032,46 @@ class KioskSessionController:
                             function_responses: list[types.FunctionResponse] = []
                             for fc in response.tool_call.function_calls:
                                 args = dict(fc.args or {})
-                                logger.info("Tool call from model: %s args=%s", fc.name, args)
+                                logger.info(
+                                    "Tool call from model: %s argument_keys=%s",
+                                    fc.name,
+                                    sorted(args),
+                                )
                                 if fc.name == "explain_banking_term":
                                     result = explain_banking_term(**args)
                                 elif fc.name == "generate_handoff_slip":
-                                    args["language"] = self.language
-                                    args["session_id"] = self.session_id
                                     try:
-                                        result = generate_handoff_slip(**args)
+                                        requested_name = str(
+                                            args.get("visitor_name") or self.visitor_name or ""
+                                        ).strip()
+                                        requested_service = str(
+                                            args.get("service_type")
+                                            or self.requested_service
+                                            or ""
+                                        ).strip()
+                                        normalized_service = _normalize_service_type(
+                                            requested_service
+                                        )
+                                        if requested_name:
+                                            self.visitor_name = requested_name
+                                        if normalized_service:
+                                            self.requested_service = normalized_service
+                                        issue_summary = str(
+                                            args.get("issue_summary")
+                                            or self.issue_summary
+                                            or ""
+                                        )
+                                        slip_dict = await self.create_slip(
+                                            visitor_name=requested_name,
+                                            service_type=requested_service,
+                                            issue_summary=issue_summary,
+                                        )
+                                        result = json.dumps(slip_dict, ensure_ascii=False)
+                                        slip_tool_called_this_turn = True
                                     except Exception as tool_exc:  # noqa: BLE001
                                         logger.exception("generate_handoff_slip failed")
                                         result = f"ERROR: could not create slip ({tool_exc})"
                                     logger.info("Slip tool result: %s", result[:300])
-                                    try:
-                                        slip_dict = json.loads(result)
-                                        self.latest_slip = slip_dict
-                                        await manager.broadcast(
-                                            {
-                                                "type": "handoff_slip",
-                                                "data": slip_dict,
-                                            }
-                                        )
-                                    except json.JSONDecodeError:
-                                        pass
                                 else:
                                     result = "OK"
 
@@ -830,6 +1087,12 @@ class KioskSessionController:
                                     function_responses=function_responses
                                 )
                             tool_response_sent = True
+                        if turn_complete_received and not slip_tool_called_this_turn:
+                            await maybe_create_fallback_slip(force=True)
+                        if turn_complete_received:
+                            slip_tool_called_this_turn = False
+                        elif interrupted_received:
+                            slip_tool_called_this_turn = False
 
             try:
                 with (
@@ -895,6 +1158,20 @@ async def api_stop(request: Request) -> dict[str, Any]:
 @app.post("/api/reset")
 async def api_reset() -> dict[str, Any]:
     return await controller.reset_visitor()
+
+
+@app.post("/api/slip")
+async def api_create_slip() -> dict[str, Any]:
+    if not controller.visitor_name or not controller.requested_service:
+        raise HTTPException(
+            status_code=400,
+            detail="Please say your name and requested service before creating a slip.",
+        )
+    try:
+        slip = await controller.create_slip()
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"ok": True, "slip": slip}
 
 
 @app.post("/api/language")

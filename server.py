@@ -21,6 +21,7 @@ from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconn
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from google import genai
+from google.genai import errors as genai_errors
 from google.genai import types
 import numpy as np
 from pydantic import BaseModel
@@ -431,6 +432,7 @@ class KioskSessionController:
         )
         config = self._build_config()
 
+        api_failures = 0
         try:
             while not self._stop_event.is_set():
                 try:
@@ -438,7 +440,24 @@ class KioskSessionController:
                         "connecting",
                         f"Connecting to {MODEL} (Aoede voice)...",
                     )
+                    started = time.monotonic()
                     await self._run_single_session(client, config)
+                except genai_errors.APIError as exc:
+                    # e.g. WebSocket 1007 from Gemini Live. Recover automatically a few
+                    # times in a row instead of ending the visitor's session.
+                    if self._stop_event.is_set():
+                        break
+                    if time.monotonic() - started > 30:
+                        api_failures = 0
+                    api_failures += 1
+                    logger.warning("Gemini API error (%s/3): %s", api_failures, exc)
+                    if api_failures >= 3:
+                        raise
+                    await self._set_status(
+                        "connecting",
+                        "Voice service hiccup. Reconnecting… (वॉइस सेवा में रुकावट, पुनः जुड़ रहा है…)",
+                    )
+                    await asyncio.sleep(1)
                 except ConnectionClosed:
                     if self._stop_event.is_set():
                         break
@@ -453,7 +472,10 @@ class KioskSessionController:
         except Exception as exc:  # noqa: BLE001
             logger.exception("Voice session error: %s", exc)
             err_lower = str(exc).lower()
-            if any(k in err_lower for k in ("portaudio", "audio", "microphone", "device")):
+            if not isinstance(exc, genai_errors.APIError) and any(
+                k in err_lower
+                for k in ("portaudio", "microphone", "input device", "sounddevice")
+            ):
                 friendly = (
                     "Microphone unavailable or blocked. Please check microphone permissions. "
                     "(माइक्रोफ़ोन उपलब्ध नहीं है या अनुमति बंद है।)"
@@ -480,6 +502,9 @@ class KioskSessionController:
         last_user_audio_ts: float | None = None
         awaiting_first_audio = False
         pause_mic_for_tool = False
+        model_busy = False  # True from the model's first output until its turn ends
+        tool_response_sent = False
+        pause_started: float | None = None
 
         mic_queue: asyncio.Queue[bytes] = asyncio.Queue(maxsize=50)
         loop = asyncio.get_running_loop()
@@ -528,7 +553,7 @@ class KioskSessionController:
 
             # Echo guard: avoid speaker-to-mic feedback while AI audio plays
             # or while the model is processing a tool call response
-            if ai_speaking or pause_mic_for_tool:
+            if ai_speaking or pause_mic_for_tool or model_busy:
                 return
             if not mic_queue.full():
                 loop.call_soon_threadsafe(mic_queue.put_nowait, indata.tobytes())
@@ -589,13 +614,26 @@ class KioskSessionController:
                 return already_alerted
 
             async def telemetry_loop() -> None:
-                nonlocal pending_noise_level
+                nonlocal pending_noise_level, pause_mic_for_tool, model_busy
                 while not self._stop_event.is_set():
+                    # Watchdog: never leave the mic closed forever if a turn_complete is missed.
+                    if (
+                        (pause_mic_for_tool or model_busy)
+                        and pause_started is not None
+                        and time.monotonic() - pause_started > 20
+                    ):
+                        pause_mic_for_tool = False
+                        model_busy = False
                     if pending_noise_level is not None:
                         new_level = pending_noise_level
                         pending_noise_level = None
                         await self.broadcast_telemetry()
-                        if new_level == "Noisy Branch" and not ai_speaking:
+                        if (
+                            new_level == "Noisy Branch"
+                            and not ai_speaking
+                            and not model_busy
+                            and not pause_mic_for_tool
+                        ):
                             note = (
                                 "[SYSTEM NOTE: Background noise is high. Speak slightly "
                                 "louder, clearer, and keep replies to 1 short sentence.]"
@@ -619,12 +657,12 @@ class KioskSessionController:
                 nonlocal last_user_audio_ts, awaiting_first_audio
                 while not self._stop_event.is_set():
                     pcm_bytes = await mic_queue.get()
-                    if pause_mic_for_tool or ai_speaking:
+                    if pause_mic_for_tool or ai_speaking or model_busy:
                         continue
                     last_user_audio_ts = time.monotonic()
                     awaiting_first_audio = True
                     async with send_lock:
-                        if pause_mic_for_tool:
+                        if pause_mic_for_tool or model_busy:
                             continue
                         await session.send_realtime_input(
                             audio=types.Blob(
@@ -636,7 +674,7 @@ class KioskSessionController:
 
             async def receive_audio() -> None:
                 nonlocal is_buffering, ai_speaking, awaiting_first_audio
-                nonlocal pause_mic_for_tool
+                nonlocal pause_mic_for_tool, model_busy, tool_response_sent, pause_started
                 nonlocal visitor_turn_buffer, assistant_turn_buffer
                 nonlocal visitor_turn_alerted, assistant_turn_alerted
 
@@ -650,6 +688,8 @@ class KioskSessionController:
                                     is_buffering = True
                                     ai_speaking = False
                                 pause_mic_for_tool = False
+                                model_busy = False
+                                tool_response_sent = False
 
                             if (
                                 server_content.input_transcription
@@ -672,6 +712,9 @@ class KioskSessionController:
                                 assistant_turn_buffer += (
                                     server_content.output_transcription.text
                                 )
+                                if not model_busy:
+                                    model_busy = True
+                                    pause_started = time.monotonic()
                                 assistant_turn_alerted = await flush_transcript(
                                     speaker="assistant",
                                     raw_text=assistant_turn_buffer,
@@ -699,17 +742,24 @@ class KioskSessionController:
                                 visitor_turn_alerted = False
                                 assistant_turn_alerted = False
                                 awaiting_first_audio = True
-                                if pause_mic_for_tool:
+                                # A turn_complete that arrives before our tool response is
+                                # sent belongs to the tool-calling turn: keep the mic closed.
+                                if not pause_mic_for_tool or tool_response_sent:
                                     while not mic_queue.empty():
                                         try:
                                             mic_queue.get_nowait()
                                         except asyncio.QueueEmpty:
                                             break
                                     pause_mic_for_tool = False
+                                    model_busy = False
+                                    tool_response_sent = False
 
                             if server_content.model_turn:
                                 for part in server_content.model_turn.parts:
                                     if part.inline_data and part.inline_data.data:
+                                        if not model_busy:
+                                            model_busy = True
+                                            pause_started = time.monotonic()
                                         if awaiting_first_audio and last_user_audio_ts is not None:
                                             self.latency_ms = max(
                                                 0,
@@ -725,6 +775,8 @@ class KioskSessionController:
                             # if realtime mic audio is sent between send_tool_response and the
                             # model's post-tool turn_complete. Pause mic streaming until done.
                             pause_mic_for_tool = True
+                            tool_response_sent = False
+                            pause_started = time.monotonic()
                             while not mic_queue.empty():
                                 try:
                                     mic_queue.get_nowait()
@@ -765,6 +817,7 @@ class KioskSessionController:
                                 await session.send_tool_response(
                                     function_responses=function_responses
                                 )
+                            tool_response_sent = True
 
             try:
                 with (

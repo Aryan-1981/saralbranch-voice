@@ -27,6 +27,7 @@ class FakeLiveSession:
         self.message_hook = message_hook
         self.tool_responses: list[object] = []
         self.realtime_inputs: list[object] = []
+        self.client_content_calls: list[object] = []
         self.realtime_input_event = asyncio.Event()
 
     async def __aenter__(self):
@@ -50,6 +51,9 @@ class FakeLiveSession:
     async def send_tool_response(self, **kwargs) -> None:
         self.tool_responses.append(kwargs)
 
+    async def send_client_content(self, **kwargs) -> None:
+        self.client_content_calls.append(kwargs)
+
     async def send_realtime_input(self, **kwargs) -> None:
         self.realtime_inputs.append(kwargs)
         self.realtime_input_event.set()
@@ -57,11 +61,15 @@ class FakeLiveSession:
 
 class FakeAudioStream:
     input_callbacks: list[object] = []
+    output_callbacks: list[object] = []
 
     def __init__(self, callback=None, **kwargs):
         self.callback = callback
         if callback is not None:
-            self.input_callbacks.append(callback)
+            if kwargs.get("samplerate") == server.INPUT_SAMPLE_RATE:
+                self.input_callbacks.append(callback)
+            else:
+                self.output_callbacks.append(callback)
 
     def __enter__(self):
         return self
@@ -79,6 +87,7 @@ def _live_message(
     tool_call: object | None = None,
     go_away: object | None = None,
     session_resumption_update: object | None = None,
+    model_turn: object | None = None,
 ):
     return SimpleNamespace(
         server_content=SimpleNamespace(
@@ -86,7 +95,7 @@ def _live_message(
             input_transcription=SimpleNamespace(text=input_text) if input_text else None,
             output_transcription=SimpleNamespace(text=output_text) if output_text else None,
             turn_complete=turn_complete,
-            model_turn=None,
+            model_turn=model_turn,
         ),
         tool_call=tool_call,
         go_away=go_away,
@@ -220,6 +229,57 @@ def test_ring_buffer_audio_is_sent_after_model_turn_completes(
     assert session.realtime_inputs[0]["audio"].data == mic_audio.tobytes()
 
 
+def test_fake_live_audio_chunk_reaches_the_output_callback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(branch_tools, "DB_PATH", tmp_path / "fake_live_audio.db")
+    FakeAudioStream.input_callbacks.clear()
+    FakeAudioStream.output_callbacks.clear()
+    controller = server.KioskSessionController()
+    controller._stop_event = asyncio.Event()
+    audio_data = server.np.full(4096, 100, dtype=server.np.int16).tobytes()
+    model_turn = SimpleNamespace(
+        parts=[
+            SimpleNamespace(
+                inline_data=SimpleNamespace(data=audio_data),
+            )
+        ]
+    )
+
+    async def play_audio_chunk(message) -> None:
+        if message.server_content.model_turn:
+            output = server.np.zeros(
+                (server.OUTPUT_CHUNK_FRAMES, 1),
+                dtype=server.np.int16,
+            )
+            FakeAudioStream.output_callbacks[0](
+                output,
+                server.OUTPUT_CHUNK_FRAMES,
+                None,
+                None,
+            )
+            assert output.any()
+
+    session = FakeLiveSession(
+        controller,
+        [
+            _live_message(model_turn=model_turn),
+            _live_message(turn_complete=True),
+        ],
+        message_hook=play_audio_chunk,
+    )
+    fake_client = SimpleNamespace(
+        aio=SimpleNamespace(
+            live=SimpleNamespace(connect=lambda **kwargs: session)
+        )
+    )
+    with (
+        patch.object(server.sd, "InputStream", FakeAudioStream),
+        patch.object(server.sd, "OutputStream", FakeAudioStream),
+    ):
+        asyncio.run(controller._run_single_session(fake_client, None))
+
+
 def test_no_mic_audio_is_sent_while_tool_response_is_pending(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -272,6 +332,134 @@ def test_no_mic_audio_is_sent_while_tool_response_is_pending(
 
     assert len(session.tool_responses) == 1
     assert session.realtime_inputs == []
+
+
+def test_model_tool_call_deduplicates_an_earlier_fallback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(branch_tools, "DB_PATH", tmp_path / "fake_live_tool_dedupe.db")
+    controller = server.KioskSessionController()
+    controller.session_id = "fake-live-tool-dedupe"
+    controller.language = "English"
+    controller._stop_event = asyncio.Event()
+    tool_call = SimpleNamespace(
+        function_calls=[
+            SimpleNamespace(
+                id="slip-1",
+                name="generate_handoff_slip",
+                args={
+                    "visitor_name": "Aryan",
+                    "service_type": "dob-name-change",
+                    "issue_summary": "Name change",
+                },
+            )
+        ]
+    )
+    session = FakeLiveSession(
+        controller,
+        [
+            _live_message(
+                input_text="Mera naam Aryan hai, mujhe naam change karwana hai"
+            ),
+            _live_message(output_text="I will create your slip."),
+            _live_message(tool_call=tool_call),
+            _live_message(turn_complete=True),
+        ],
+    )
+    events: list[dict[str, object]] = []
+
+    async def capture_event(event: dict[str, object]) -> None:
+        events.append(event)
+
+    fake_client = SimpleNamespace(
+        aio=SimpleNamespace(
+            live=SimpleNamespace(connect=lambda **kwargs: session)
+        )
+    )
+    with (
+        patch.object(server.sd, "InputStream", FakeAudioStream),
+        patch.object(server.sd, "OutputStream", FakeAudioStream),
+        patch.object(server.manager, "broadcast", capture_event),
+    ):
+        asyncio.run(controller._run_single_session(fake_client, None))
+
+    slips = [event for event in events if event["type"] == "handoff_slip"]
+    assert len(slips) == 1
+    assert len(session.tool_responses) == 1
+    assert session.realtime_inputs == []
+    assert session.client_content_calls == []
+
+
+def test_api_error_reconnects_with_visitor_summary_and_resumption(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(branch_tools, "DB_PATH", tmp_path / "fake_live_reconnect.db")
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    controller = server.KioskSessionController()
+    controller.session_id = "fake-live-reconnect"
+    controller.language = "English"
+    controller._stop_event = asyncio.Event()
+    api_error = server.genai_errors.APIError(
+        1007,
+        {"message": "CONTENT_TYPE_AUDIO"},
+    )
+    sessions = [
+        FakeLiveSession(
+            controller,
+            [
+                _live_message(
+                    input_text="Mera naam Aryan hai, mujhe naam change karwana hai",
+                    session_resumption_update=SimpleNamespace(
+                        new_handle="resume-after-error",
+                        resumable=True,
+                    ),
+                ),
+                _live_message(go_away=SimpleNamespace(time_left="1s")),
+                api_error,
+            ],
+        ),
+        FakeLiveSession(controller, [_live_message(turn_complete=True)]),
+    ]
+    all_sessions = list(sessions)
+    configs: list[object] = []
+
+    def connect(*, model, config):
+        configs.append(config)
+        return sessions.pop(0)
+
+    fake_client = SimpleNamespace(
+        aio=SimpleNamespace(live=SimpleNamespace(connect=connect))
+    )
+    events: list[dict[str, object]] = []
+
+    async def capture_event(event: dict[str, object]) -> None:
+        events.append(event)
+
+    original_sleep = asyncio.sleep
+
+    async def fast_sleep(seconds: float) -> None:
+        await original_sleep(0)
+
+    with (
+        patch.object(server.genai, "Client", return_value=fake_client),
+        patch.object(server.sd, "InputStream", FakeAudioStream),
+        patch.object(server.sd, "OutputStream", FakeAudioStream),
+        patch.object(server.manager, "broadcast", capture_event),
+        patch.object(server.asyncio, "sleep", fast_sleep),
+    ):
+        asyncio.run(controller._run_loop())
+
+    assert len(configs) == 2
+    assert configs[1].session_resumption.handle == "resume-after-error"
+    resumed_instruction = configs[1].system_instruction.parts[0].text
+    assert "Visitor name: Aryan" in resumed_instruction
+    assert "Requested service: dob-name-change" in resumed_instruction
+    assert "Do not greet the visitor again" in resumed_instruction
+    assert all(not session.client_content_calls for session in all_sessions)
+    slip_events = [event for event in events if event["type"] == "handoff_slip"]
+    assert len(slip_events) == 1
+    assert controller.latest_slip is not None
+    assert controller.latest_slip["visitor_name"] == "Aryan"
 
 
 def test_origin_rejection_post_and_websocket(client: TestClient) -> None:

@@ -41,7 +41,7 @@
 - [x] T2 — Verified pinned `google-genai==3.9.0` has BLOCKING/NON_BLOCKING, response scheduling, resumption, context compression, both transcription fields, and realtime input config; no upgrade needed. The SDK enum is `INTERRUPT` (official page says `INTERRUPTED`), which is irrelevant for our blocking tools; docs also now recommend `gemini-live-1` for production while 3.8 remains stable/default. pytest: 55 passed.
 - [x] T3 — Declared both tools BLOCKING, kept audio-only/transcription config, verified combined audio/transcript processing, and queued language/noise context notes until model-idle with `turn_complete=False`; pytest: 57 passed.
 - [x] T4 — Revalidated that tool calls pause mic sends until the post-response turn completes, API errors reconnect using the resumption handle and visitor summary, and Gemini API errors retain the voice-service error mapping; no code change needed. pytest: 57 passed.
-- [ ] T5 — Preserve the model-independent slip fallback, manual slip action, and duplicate protection.
+- [x] T5 — Confirmed transcript/turn-cutoff slip fallback, the origin-checked `/api/slip` button path, and same-visitor/service token deduplication within 30 seconds; existing focused and full pytest coverage passes (57 total).
 - [ ] T6 — Add model/config, blocking-tool, multi-part, tool-gating, reconnect, greeting, and slip regression tests.
 - [ ] T7 — Update the model migration and troubleshooting documentation.
 - [ ] T8 — Run the complete test suite and boot check, then push `use-gemini-3-8-live`.

@@ -48,7 +48,7 @@
 
 ## Echo Guard and Turn-Taking
 - [x] T1 — Added a 600 ms configurable playback tail, gates mic input during model receipt/buffer/device playback/tail, clears queued frames, and removed the replay ring; pytest: 60 passed.
-- [ ] T2 — Fuzzy-match recent assistant speech against visitor transcripts and drop echoes before display, safety processing, or visitor-detail detection.
+- [x] T2 — Added a 3-second fuzzy token-overlap check before visitor detection/safety/UI broadcast; echo transcripts are logged and discarded, with focused match/drop tests. pytest: 62 passed.
 - [ ] T3 — Verify and tune Live VAD settings with configurable start sensitivity, end-of-speech silence, and prefix padding; prevent echo-triggered barge-in.
 - [ ] T4 — Update the system instruction for one-time greetings and patient question/answer turn-taking; verify Gemini 3.8 proactive-audio constraints.
 - [ ] T5 — Add the static headphone/speaker placement tip below Start.

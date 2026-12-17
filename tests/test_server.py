@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 from pathlib import Path
 import subprocess
 import sys
@@ -556,6 +557,75 @@ def test_fake_live_multi_part_audio_and_transcript_reach_the_ui_and_output(
         and event.get("speaker") == "assistant"
         and event.get("text") == "I heard your request."
         for event in events
+    )
+
+
+def test_recent_assistant_echo_is_dropped_before_visitor_detection(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    monkeypatch.setattr(branch_tools, "DB_PATH", tmp_path / "fake_live_echo_text.db")
+    FakeAudioStream.input_callbacks.clear()
+    FakeAudioStream.output_callbacks.clear()
+    controller = server.KioskSessionController()
+    controller._stop_event = asyncio.Event()
+    echo_text = "My name is Aryan Bhargava and I want a name change."
+    original_remember_details = controller.remember_visitor_details
+    detected_transcripts: list[tuple[str, bool]] = []
+
+    def remember_details(transcript: str, *, extract_name: bool = True):
+        detected_transcripts.append((transcript, extract_name))
+        if extract_name:
+            return original_remember_details(
+                transcript,
+                extract_name=extract_name,
+            )
+        return None
+
+    monkeypatch.setattr(controller, "remember_visitor_details", remember_details)
+    events: list[dict[str, object]] = []
+
+    async def capture_event(event: dict[str, object]) -> None:
+        events.append(event)
+
+    session = FakeLiveSession(
+        controller,
+        [
+            _live_message(output_text=echo_text),
+            _live_message(input_text=echo_text, turn_complete=True),
+        ],
+    )
+    fake_client = SimpleNamespace(
+        aio=SimpleNamespace(
+            live=SimpleNamespace(connect=lambda **kwargs: session)
+        )
+    )
+    caplog.set_level(logging.INFO, logger="saralbranch")
+    with (
+        patch.object(server.sd, "InputStream", FakeAudioStream),
+        patch.object(server.sd, "OutputStream", FakeAudioStream),
+        patch.object(server.manager, "broadcast", capture_event),
+    ):
+        asyncio.run(controller._run_single_session(fake_client, None))
+
+    assert not any(extract_name for _, extract_name in detected_transcripts)
+    assert controller.visitor_name is None
+    assert controller.requested_service is None
+    assert not any(
+        event.get("type") == "transcript"
+        and event.get("speaker") == "visitor"
+        for event in events
+    )
+    assert any(event.get("event") == "echo_transcript_dropped" for event in controller.last_events())
+    assert f"Dropped echo transcript: {echo_text}" in caplog.text
+
+
+def test_fuzzy_echo_overlap_requires_more_than_sixty_percent() -> None:
+    assert server._is_echo_overlap("I assist yuo", "I can assist you.")
+    assert not server._is_echo_overlap(
+        "I can help with account",
+        "I can help you.",
     )
 
 

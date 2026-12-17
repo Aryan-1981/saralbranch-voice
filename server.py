@@ -6,6 +6,7 @@ import asyncio
 from collections import deque
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
+from difflib import SequenceMatcher
 import hmac
 from ipaddress import ip_address
 import json
@@ -322,6 +323,35 @@ def _extract_visitor_name(text: str) -> str | None:
             continue
         return name
     return None
+
+
+def _is_echo_overlap(visitor_text: str, assistant_text: str) -> bool:
+    visitor_tokens = re.findall(r"\w+", visitor_text.casefold())
+    assistant_tokens = re.findall(r"\w+", assistant_text.casefold())
+    if not visitor_tokens or not assistant_tokens:
+        return False
+
+    unmatched_assistant_tokens = assistant_tokens.copy()
+    matched_tokens = 0
+    for visitor_token in visitor_tokens:
+        if not unmatched_assistant_tokens:
+            break
+        best_index, best_similarity = max(
+            (
+                (index, SequenceMatcher(None, visitor_token, assistant_token).ratio())
+                for index, assistant_token in enumerate(unmatched_assistant_tokens)
+            ),
+            key=lambda match: match[1],
+        )
+        if best_similarity >= 0.78:
+            matched_tokens += 1
+            unmatched_assistant_tokens.pop(best_index)
+    return matched_tokens / len(visitor_tokens) > 0.6
+
+
+def _last_sentence(text: str) -> str:
+    sentences = [sentence.strip() for sentence in re.split(r"[.!?।]+", text) if sentence.strip()]
+    return sentences[-1] if sentences else text.strip()
 
 
 class StartRequest(BaseModel):
@@ -772,6 +802,9 @@ class KioskSessionController:
         model_audio_receiving = False
         playback_active = False
         playback_tail_until = 0.0
+        assistant_echo_reference = ""
+        assistant_echo_at: float | None = None
+        assistant_echo_lock = threading.Lock()
         rms_window: deque[float] = deque(maxlen=RMS_WINDOW_SIZE)
         rms_lock = threading.Lock()
         pending_noise_level: str | None = None
@@ -789,6 +822,23 @@ class KioskSessionController:
 
         mic_queue: asyncio.Queue[tuple[bytes, bool]] = asyncio.Queue(maxsize=50)
         loop = asyncio.get_running_loop()
+
+        def remember_assistant_speech(text: str | None = None) -> None:
+            nonlocal assistant_echo_reference, assistant_echo_at
+            with assistant_echo_lock:
+                if text:
+                    assistant_echo_reference = _last_sentence(text)
+                assistant_echo_at = time.monotonic()
+
+        def is_recent_assistant_echo(text: str) -> bool:
+            with assistant_echo_lock:
+                reference = assistant_echo_reference
+                spoken_at = assistant_echo_at
+            return (
+                spoken_at is not None
+                and time.monotonic() - spoken_at <= 3.0
+                and _is_echo_overlap(text, reference)
+            )
 
         def mark_user_activity(started_at: float | None = None) -> None:
             nonlocal session_has_activity, user_turn_started_ts, last_user_activity_ts
@@ -865,6 +915,8 @@ class KioskSessionController:
                     playback_active = False
 
             outdata[:] = np.frombuffer(chunk, dtype=np.int16).reshape(-1, 1)
+            if playback_active:
+                remember_assistant_speech()
 
         def in_callback(indata, frames, time_info, status):
             nonlocal pending_noise_level
@@ -933,8 +985,15 @@ class KioskSessionController:
                 turn_complete: bool,
                 already_alerted: bool,
             ) -> bool:
+                nonlocal visitor_turn_buffer, visitor_turn_alerted
                 if not raw_text.strip():
                     return already_alerted
+                if speaker == "visitor" and is_recent_assistant_echo(raw_text):
+                    logger.info("Dropped echo transcript: %s", raw_text)
+                    self.record_event("echo_transcript_dropped")
+                    visitor_turn_buffer = ""
+                    visitor_turn_alerted = False
+                    return False
                 visitor_details = self.remember_visitor_details(
                     raw_text,
                     extract_name=speaker == "visitor",
@@ -1202,26 +1261,13 @@ class KioskSessionController:
                                     clear_user_activity()
 
                             if (
-                                server_content.input_transcription
-                                and server_content.input_transcription.text
-                            ):
-                                visitor_turn_buffer += (
-                                    server_content.input_transcription.text
-                                )
-                                visitor_turn_alerted = await flush_transcript(
-                                    speaker="visitor",
-                                    raw_text=visitor_turn_buffer,
-                                    turn_complete=False,
-                                    already_alerted=visitor_turn_alerted,
-                                )
-
-                            if (
                                 server_content.output_transcription
                                 and server_content.output_transcription.text
                             ):
                                 assistant_turn_buffer += (
                                     server_content.output_transcription.text
                                 )
+                                remember_assistant_speech(assistant_turn_buffer)
                                 if not model_busy:
                                     model_busy = True
                                     pause_started = time.monotonic()
@@ -1240,6 +1286,20 @@ class KioskSessionController:
                                     )
                                 ):
                                     await maybe_create_fallback_slip(force=False)
+
+                            if (
+                                server_content.input_transcription
+                                and server_content.input_transcription.text
+                            ):
+                                visitor_turn_buffer += (
+                                    server_content.input_transcription.text
+                                )
+                                visitor_turn_alerted = await flush_transcript(
+                                    speaker="visitor",
+                                    raw_text=visitor_turn_buffer,
+                                    turn_complete=False,
+                                    already_alerted=visitor_turn_alerted,
+                                )
 
                             if interrupted_received and not slip_tool_requested:
                                 await maybe_create_fallback_slip(force=True)

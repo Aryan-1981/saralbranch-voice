@@ -681,6 +681,18 @@ class KioskSessionController:
                 while not self._stop_event.is_set():
                     async for response in session.receive():
                         server_content = response.server_content
+                        if getattr(response, "go_away", None):
+                            logger.warning("EVENT go_away from Gemini: %s", response.go_away)
+                        if server_content and server_content.interrupted:
+                            logger.info("EVENT interrupted (model reply was cut off)")
+                        if server_content and server_content.turn_complete:
+                            logger.info(
+                                "EVENT turn_complete (tool_pending=%s, model_busy=%s)",
+                                pause_mic_for_tool,
+                                model_busy,
+                            )
+                        if response.tool_call:
+                            logger.info("EVENT tool_call received")
                         if server_content:
                             if server_content.interrupted:
                                 with buffer_lock:

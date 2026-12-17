@@ -89,6 +89,8 @@ def _live_message(
     go_away: object | None = None,
     session_resumption_update: object | None = None,
     model_turn: object | None = None,
+    voice_activity_type: object | None = None,
+    vad_signal_type: object | None = None,
 ):
     return SimpleNamespace(
         server_content=SimpleNamespace(
@@ -105,6 +107,16 @@ def _live_message(
         tool_call=tool_call,
         go_away=go_away,
         session_resumption_update=session_resumption_update,
+        voice_activity=(
+            SimpleNamespace(voice_activity_type=voice_activity_type)
+            if voice_activity_type is not None
+            else None
+        ),
+        voice_activity_detection_signal=(
+            SimpleNamespace(vad_signal_type=vad_signal_type)
+            if vad_signal_type is not None
+            else None
+        ),
     )
 
 
@@ -144,6 +156,17 @@ def test_language_change_defers_live_update_without_client_content() -> None:
     session.send_client_content.assert_not_awaited()
     assert result["update_pending"] is True
     assert controller._refresh_on_idle is True
+    assert controller._refresh_reasons == {"language"}
+
+
+def test_config_prioritizes_selected_english_for_the_first_greeting() -> None:
+    controller = server.KioskSessionController()
+    controller.language = "English"
+
+    instruction = controller._build_config().system_instruction.parts[0].text
+
+    assert "Greet and reply in English" in instruction
+    assert "Do not default to Hindi when English is selected." in instruction
 
 
 def test_reconnect_config_resumes_and_preserves_a_non_greeting_summary() -> None:
@@ -216,10 +239,60 @@ def test_ring_buffer_audio_is_sent_after_model_turn_completes(
     session = FakeLiveSession(
         controller,
         [
-            _live_message(input_text="Hello"),
+            _live_message(
+                input_text="Hello",
+                voice_activity_type=server.types.VoiceActivityType.ACTIVITY_END,
+            ),
             _live_message(output_text="One moment, please."),
             _live_message(turn_complete=True),
         ],
+        message_hook=inject_speech,
+    )
+    fake_client = SimpleNamespace(
+        aio=SimpleNamespace(
+            live=SimpleNamespace(connect=lambda **kwargs: session)
+        )
+    )
+    with (
+        patch.object(server.sd, "InputStream", FakeAudioStream),
+        patch.object(server.sd, "OutputStream", FakeAudioStream),
+    ):
+        asyncio.run(controller._run_single_session(fake_client, None))
+
+    assert len(session.realtime_inputs) == 1
+    assert session.realtime_inputs[0]["audio"].data == mic_audio.tobytes()
+
+
+def test_finished_transcript_segment_does_not_close_mic_without_vad_end(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        branch_tools,
+        "DB_PATH",
+        tmp_path / "fake_live_transcript_segment.db",
+    )
+    FakeAudioStream.input_callbacks.clear()
+    controller = server.KioskSessionController()
+    controller._stop_event = asyncio.Event()
+    mic_audio = server.np.full(
+        (server.INPUT_CHUNK_FRAMES, 1),
+        3000,
+        dtype=server.np.int16,
+    )
+
+    async def inject_speech(message) -> None:
+        if message.server_content.input_transcription:
+            FakeAudioStream.input_callbacks[0](
+                mic_audio,
+                server.INPUT_CHUNK_FRAMES,
+                None,
+                None,
+            )
+            await asyncio.wait_for(session.realtime_input_event.wait(), timeout=1)
+
+    session = FakeLiveSession(
+        controller,
+        [_live_message(input_text="My name is", input_finished=True)],
         message_hook=inject_speech,
     )
     fake_client = SimpleNamespace(

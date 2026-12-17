@@ -74,7 +74,7 @@ Open **Edge Telemetry & Pipeline → Debug → Load last 50 events** to see rece
 curl -H "Authorization: Bearer <KIOSK_ADMIN_TOKEN>" http://127.0.0.1:8000/api/debug/last-events
 ```
 
-When reporting a failed voice turn, copy the terminal lines from a few seconds before the utterance through the result, especially `EVENT interrupted`, `EVENT turn_complete`, `EVENT tool_call received`, `Tool call from model`, `Slip tool result`, `EVENT go_away`, and any `Gemini API error`/reconnect lines. Include the approximate time and whether a slip/token appeared. The diagnostic event list omits transcript text and visitor names. Never copy `.env`, API keys, admin tokens, or unredacted visitor details.
+When reporting a failed voice turn, copy the terminal lines from a few seconds before the utterance through the result, especially `EVENT interrupted`, `EVENT turn_complete`, `EVENT tool_call received`, `Tool call from model`, `Slip tool result`, `EVENT go_away`, and any `Gemini API error`/reconnect lines. In the Debug event list, include `visitor_voice_activity_end` and `session_refresh` entries if present. Transcript-finished events can mark individual text segments; they do not necessarily mean the visitor has finished speaking. Include the approximate time and whether a slip/token appeared. The diagnostic event list omits transcript text and visitor names. Never copy `.env`, API keys, admin tokens, or unredacted visitor details.
 
 If speech is cut off too late or early, note the configured VAD silence and sensitivity values above. If speaker output crackles, report the output chunk size and latency setting; the output jitter prebuffer remains enabled to reduce underruns.
 

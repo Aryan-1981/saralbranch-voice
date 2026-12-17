@@ -387,6 +387,7 @@ class KioskSessionController:
         self._active_session: genai.live.AsyncSession | None = None
         self._send_lock: asyncio.Lock | None = None
         self._refresh_on_idle = False
+        self._refresh_reasons: set[str] = set()
         self._noisy_mode = False
         self._session_resumption_handle: str | None = None
         self._has_connected_session = False
@@ -435,6 +436,7 @@ class KioskSessionController:
         update_pending = self.status == "active"
         if update_pending:
             self._refresh_on_idle = True
+            self._refresh_reasons.add("language")
 
         await self.broadcast_telemetry()
         if self.status == "active":
@@ -532,6 +534,7 @@ class KioskSessionController:
             self._session_resumption_handle = None
             self._has_connected_session = False
             self._refresh_on_idle = False
+            self._refresh_reasons.clear()
             with self._events_lock:
                 self._events.clear()
             self.record_event("visitor_reset")
@@ -630,8 +633,9 @@ class KioskSessionController:
         if self.language:
             instruction = (
                 f"{SYSTEM_INSTRUCTION}\n"
-                f"PREFERRED LANGUAGE: Reply primarily in {self.language} unless the visitor "
-                "switches to another language."
+                f"LANGUAGE OVERRIDE: Greet and reply in {self.language} unless the visitor "
+                "clearly switches to another supported language. Do not default to Hindi "
+                "when English is selected."
             )
         if self._noisy_mode:
             instruction += (
@@ -987,6 +991,9 @@ class KioskSessionController:
                     and not user_activity_active()
                 ):
                     self._refresh_on_idle = False
+                    reasons = sorted(self._refresh_reasons) or ["unspecified"]
+                    self._refresh_reasons.clear()
+                    self.record_event("session_refresh", reasons=reasons)
                     session_refresh.set()
                     if not mic_queue.full():
                         mic_queue.put_nowait((b"", False))
@@ -1019,6 +1026,7 @@ class KioskSessionController:
                         if noisy_mode != self._noisy_mode:
                             self._noisy_mode = noisy_mode
                             self._refresh_on_idle = True
+                            self._refresh_reasons.add("noise")
                     else:
                         await self.broadcast_telemetry()
                     refresh_session_if_idle()
@@ -1115,6 +1123,33 @@ class KioskSessionController:
                                     mic_queue.get_nowait()
                                 except asyncio.QueueEmpty:
                                     break
+                        voice_activity = getattr(response, "voice_activity", None)
+                        voice_activity_type = getattr(
+                            voice_activity,
+                            "voice_activity_type",
+                            None,
+                        )
+                        vad_signal = getattr(
+                            getattr(response, "voice_activity_detection_signal", None),
+                            "vad_signal_type",
+                            None,
+                        )
+                        if (
+                            voice_activity_type
+                            == types.VoiceActivityType.ACTIVITY_END
+                            or vad_signal == types.VadSignalType.VAD_SIGNAL_TYPE_EOS
+                        ):
+                            if not model_busy:
+                                model_busy = True
+                                pause_started = time.monotonic()
+                            while not mic_queue.empty():
+                                try:
+                                    mic_queue.get_nowait()
+                                except asyncio.QueueEmpty:
+                                    break
+                            async with send_lock:
+                                pass
+                            self.record_event("visitor_voice_activity_end")
                         if server_content:
                             if server_content.interrupted:
                                 with buffer_lock:
@@ -1131,25 +1166,6 @@ class KioskSessionController:
                                 server_content.input_transcription
                                 and server_content.input_transcription.text
                             ):
-                                if (
-                                    getattr(
-                                        server_content.input_transcription,
-                                        "finished",
-                                        True,
-                                    )
-                                    is not False
-                                ):
-                                    if not model_busy:
-                                        model_busy = True
-                                        pause_started = time.monotonic()
-                                    while not mic_queue.empty():
-                                        try:
-                                            mic_queue.get_nowait()
-                                        except asyncio.QueueEmpty:
-                                            break
-                                    async with send_lock:
-                                        pass
-                                    self.record_event("visitor_input_finalized")
                                 visitor_turn_buffer += (
                                     server_content.input_transcription.text
                                 )

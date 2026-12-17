@@ -43,5 +43,5 @@
 - [x] T4 — Revalidated that tool calls pause mic sends until the post-response turn completes, API errors reconnect using the resumption handle and visitor summary, and Gemini API errors retain the voice-service error mapping; no code change needed. pytest: 57 passed.
 - [x] T5 — Confirmed transcript/turn-cutoff slip fallback, the origin-checked `/api/slip` button path, and same-visitor/service token deduplication within 30 seconds; existing focused and full pytest coverage passes (57 total).
 - [x] T6 — Added isolated default/override model tests and multi-part audio/transcript coverage; blocking tools, idle-only notes, tool audio gating, APIError 1007 resumption/no-repeat greeting, ring-buffer flush, and one-slip fallback all pass. Full pytest: 59 passed.
-- [ ] T7 — Update the model migration and troubleshooting documentation.
+- [x] T7 — Documented the active-model telemetry/startup indicator and updated the troubleshooting log/event checklist for the migrated Live context notes; pytest: 59 passed.
 - [ ] T8 — Run the complete test suite and boot check, then push `use-gemini-3-8-live`.

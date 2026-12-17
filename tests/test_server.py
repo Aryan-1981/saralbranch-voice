@@ -64,6 +64,7 @@ def _live_message(
     turn_complete: bool = False,
     tool_call: object | None = None,
     go_away: object | None = None,
+    session_resumption_update: object | None = None,
 ):
     return SimpleNamespace(
         server_content=SimpleNamespace(
@@ -75,6 +76,7 @@ def _live_message(
         ),
         tool_call=tool_call,
         go_away=go_away,
+        session_resumption_update=session_resumption_update,
     )
 
 
@@ -114,6 +116,25 @@ def test_language_change_defers_live_update_without_client_content() -> None:
     session.send_client_content.assert_not_awaited()
     assert result["update_pending"] is True
     assert controller._refresh_on_idle is True
+
+
+def test_reconnect_config_resumes_and_preserves_a_non_greeting_summary() -> None:
+    controller = server.KioskSessionController()
+    initial_config = controller._build_config()
+    assert initial_config.session_resumption is not None
+    assert initial_config.session_resumption.handle is None
+
+    controller._has_connected_session = True
+    controller._session_resumption_handle = "resume-handle"
+    controller.visitor_name = "Aryan"
+    controller.requested_service = "dob-name-change"
+    resumed_config = controller._build_config()
+    instruction = resumed_config.system_instruction.parts[0].text
+
+    assert resumed_config.session_resumption.handle == "resume-handle"
+    assert "Visitor name: Aryan" in instruction
+    assert "Requested service: dob-name-change" in instruction
+    assert "Do not greet the visitor again" in instruction
 
 
 def test_origin_rejection_post_and_websocket(client: TestClient) -> None:
@@ -236,6 +257,37 @@ def test_cut_off_slip_reply_uses_transcript_fallback_once(
     assert controller.latest_slip is not None
     assert controller.latest_slip["visitor_name"] == "Aryan"
     assert controller.latest_slip["service_type"] == "dob-name-change"
+
+
+def test_live_resumption_update_is_saved(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(branch_tools, "DB_PATH", tmp_path / "fake_live_resume.db")
+    controller = server.KioskSessionController()
+    controller._stop_event = asyncio.Event()
+    session = FakeLiveSession(
+        controller,
+        [
+            _live_message(
+                session_resumption_update=SimpleNamespace(
+                    new_handle="resume-handle-v2",
+                    resumable=True,
+                )
+            )
+        ],
+    )
+    fake_client = SimpleNamespace(
+        aio=SimpleNamespace(
+            live=SimpleNamespace(connect=lambda **kwargs: session)
+        )
+    )
+    with (
+        patch.object(server.sd, "InputStream", FakeAudioStream),
+        patch.object(server.sd, "OutputStream", FakeAudioStream),
+    ):
+        asyncio.run(controller._run_single_session(fake_client, None))
+
+    assert controller._session_resumption_handle == "resume-handle-v2"
 
 
 def test_start_returns_friendly_error_when_mic_missing(

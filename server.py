@@ -362,6 +362,8 @@ class KioskSessionController:
         self._send_lock: asyncio.Lock | None = None
         self._refresh_on_idle = False
         self._noisy_mode = False
+        self._session_resumption_handle: str | None = None
+        self._has_connected_session = False
         self.visitor_name: str | None = None
         self.requested_service: str | None = None
         self.issue_summary: str | None = None
@@ -481,6 +483,9 @@ class KioskSessionController:
             self.issue_summary = None
             self._last_slip_signature = None
             self._last_slip_at = None
+            self._session_resumption_handle = None
+            self._has_connected_session = False
+            self._refresh_on_idle = False
         await manager.broadcast(
             {
                 "type": "visitor_reset",
@@ -567,6 +572,21 @@ class KioskSessionController:
                 "\nNOISY BRANCH: Speak slightly louder and more clearly, and keep replies "
                 "to one short sentence."
             )
+        if self._has_connected_session:
+            summary_parts = [
+                f"Preferred language: {self.language}.",
+                f"Visitor name: {self.visitor_name}." if self.visitor_name else "",
+                (
+                    f"Requested service: {self.requested_service}."
+                    if self.requested_service
+                    else ""
+                ),
+            ]
+            summary = " ".join(part for part in summary_parts if part)
+            instruction += (
+                "\nCONTINUING VISITOR SESSION: "
+                f"{summary} Do not greet the visitor again; continue from this context."
+            )
         return types.LiveConnectConfig(
             response_modalities=["AUDIO"],
             speech_config=types.SpeechConfig(
@@ -580,6 +600,9 @@ class KioskSessionController:
             tools=[explain_banking_term, generate_handoff_slip],
             input_audio_transcription=types.AudioTranscriptionConfig(),
             output_audio_transcription=types.AudioTranscriptionConfig(),
+            session_resumption=types.SessionResumptionConfig(
+                handle=self._session_resumption_handle
+            ),
         )
 
     async def _run_loop(self) -> None:
@@ -728,6 +751,7 @@ class KioskSessionController:
                 loop.call_soon_threadsafe(mic_queue.put_nowait, indata.tobytes())
 
         async with client.aio.live.connect(model=MODEL, config=config) as session:
+            self._has_connected_session = True
             send_lock = asyncio.Lock()
             self._active_session = session
             self._send_lock = send_lock
@@ -881,6 +905,15 @@ class KioskSessionController:
                 while not self._stop_event.is_set() and not session_refresh.is_set():
                     async for response in session.receive():
                         server_content = response.server_content
+                        resumption_update = getattr(
+                            response, "session_resumption_update", None
+                        )
+                        if resumption_update is not None:
+                            self._session_resumption_handle = (
+                                resumption_update.new_handle
+                                if resumption_update.resumable is not False
+                                else None
+                            )
                         turn_complete_received = bool(
                             server_content and server_content.turn_complete
                         )
@@ -894,10 +927,12 @@ class KioskSessionController:
                                 for fc in response.tool_call.function_calls
                             )
                         )
-                        if getattr(response, "go_away", None):
+                        go_away_received = getattr(response, "go_away", None) is not None
+                        if go_away_received:
                             logger.warning("EVENT go_away from Gemini: %s", response.go_away)
-                            if not slip_tool_requested:
-                                await maybe_create_fallback_slip(force=True)
+                            session_refresh.set()
+                            if not mic_queue.full():
+                                mic_queue.put_nowait(b"")
                         if server_content and server_content.interrupted:
                             logger.info("EVENT interrupted (model reply was cut off)")
                         if server_content and server_content.turn_complete:
@@ -1087,6 +1122,8 @@ class KioskSessionController:
                                     function_responses=function_responses
                                 )
                             tool_response_sent = True
+                        if go_away_received and not slip_tool_called_this_turn:
+                            await maybe_create_fallback_slip(force=True)
                         if turn_complete_received and not slip_tool_called_this_turn:
                             await maybe_create_fallback_slip(force=True)
                         if turn_complete_received:

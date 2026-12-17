@@ -233,6 +233,14 @@ def test_telemetry_reports_the_active_live_model() -> None:
     assert server.controller.telemetry_payload()["model_name"] == server.MODEL
 
 
+def test_audio_placement_tip_appears_below_the_start_button(client: TestClient) -> None:
+    page = client.get("/").text
+    button_position = page.index('id="sessionBtn"')
+    tip_position = page.index("Use headphones or a speaker far from the microphone.")
+
+    assert button_position < tip_position
+
+
 @pytest.mark.parametrize(
     ("configured_model", "expected_model"),
     [(None, "gemini-3.8-live"), ("test-live-model", "test-live-model")],

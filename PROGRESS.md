@@ -51,6 +51,6 @@
 - [x] T2 — Added a 3-second fuzzy token-overlap check before visitor detection/safety/UI broadcast; echo transcripts are logged and discarded, with focused match/drop tests. pytest: 62 passed.
 - [x] T3 — Verified installed SDK fields/enums; defaults are LOW start/end sensitivity, 1000 ms silence, 300 ms prefix, with `NO_INTERRUPTION` plus the mic gate. Added `.env.example` overrides; pytest: 62 passed.
 - [x] T4 — System instruction now greets once, asks at most one question, and waits silently; SDK `proactivity.proactive_audio=True` permits silence for irrelevant input. Official docs say proactive audio cannot be disabled (`false` errors), so the prompt and no-repeat reconnect context remain essential. pytest: 62 passed.
-- [ ] T5 — Add the static headphone/speaker placement tip below Start.
+- [x] T5 — Added the static “Use headphones or a speaker far from the microphone.” tip directly below Start and a DOM-order test; pytest: 63 passed.
 - [ ] T6 — Add fake-session tests for playback/tail mic gating, echo transcript filtering, genuine visitor transcripts, and slip creation.
 - [ ] T7 — Run full tests and boot check, update echo troubleshooting docs, push `fix-echo-turn-taking`, and report the manual microphone test.

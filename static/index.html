@@ -258,6 +258,19 @@
       margin-bottom: 16px;
     }
 
+    .voice-start-group {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 6px;
+    }
+
+    .audio-placement-tip {
+      margin: 0 4px;
+      color: var(--text-muted);
+      font-size: 0.84rem;
+    }
+
     .btn-session {
       border: none;
       border-radius: 16px;
@@ -1164,10 +1177,13 @@
         </div>
 
         <div class="voice-control-bar">
-          <button id="sessionBtn" class="btn-session" type="button">
-            <span id="sessionBtnIcon" aria-hidden="true">🎤</span>
-            <span id="sessionBtnLabel">Bolna Shuru Karein (Start Session)</span>
-          </button>
+          <div class="voice-start-group">
+            <button id="sessionBtn" class="btn-session" type="button">
+              <span id="sessionBtnIcon" aria-hidden="true">🎤</span>
+              <span id="sessionBtnLabel">Bolna Shuru Karein (Start Session)</span>
+            </button>
+            <p class="audio-placement-tip">Use headphones or a speaker far from the microphone.</p>
+          </div>
 
           <div class="voice-status" aria-live="polite">
             <div class="wave-indicator" id="waveIndicator" aria-hidden="true">

@@ -22,6 +22,10 @@ def _clean_counters():
         "Mera janam 1990 mein hua tha",
         "Aaj ki date 14-12-2026 hai",
         "Mera phone number 9876543210 hai",
+        "Mera pin code 452001 hai",
+        "Mera pincode 452001 hai",
+        "मेरा पिनकोड 452001 है",
+        "Mera pin code 452 001 hai",
     ],
 )
 def test_non_sensitive_numbers_not_masked(text: str) -> None:
@@ -77,3 +81,25 @@ def test_keyword_only_triggers_warning_without_pii_mask() -> None:
 def test_count_events_false_does_not_increment() -> None:
     sanitize_transcript("OTP 4821", count_events=False)
     assert get_counters() == {"pii_masked": 0, "scam_alerts": 0}
+
+
+@pytest.mark.parametrize(
+    "text,leaked",
+    [
+        ("My otp is 482 193", "482"),
+        ("Mera OTP 4 8 2 1 hai", "4 8 2 1"),
+        ("ओटीपी 123-456 है", "123"),
+        ("Mera pin 48 21 hai", "48 21"),
+    ],
+)
+def test_spoken_grouped_digits_after_keyword_masked(text: str, leaked: str) -> None:
+    masked, alert, _ = sanitize_transcript(text)
+    assert alert is True
+    assert MASK_TOKEN in masked
+    assert leaked not in masked
+
+
+def test_postal_pin_code_does_not_hide_a_real_otp() -> None:
+    masked, alert, _ = sanitize_transcript("Pin code 452001 aur OTP 123456")
+    assert alert is True
+    assert "123456" not in masked

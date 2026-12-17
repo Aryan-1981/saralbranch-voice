@@ -786,12 +786,18 @@ class KioskSessionController:
                             function_responses: list[types.FunctionResponse] = []
                             for fc in response.tool_call.function_calls:
                                 args = dict(fc.args or {})
+                                logger.info("Tool call from model: %s args=%s", fc.name, args)
                                 if fc.name == "explain_banking_term":
                                     result = explain_banking_term(**args)
                                 elif fc.name == "generate_handoff_slip":
                                     args["language"] = self.language
                                     args["session_id"] = self.session_id
-                                    result = generate_handoff_slip(**args)
+                                    try:
+                                        result = generate_handoff_slip(**args)
+                                    except Exception as tool_exc:  # noqa: BLE001
+                                        logger.exception("generate_handoff_slip failed")
+                                        result = f"ERROR: could not create slip ({tool_exc})"
+                                    logger.info("Slip tool result: %s", result[:300])
                                     try:
                                         slip_dict = json.loads(result)
                                         self.latest_slip = slip_dict

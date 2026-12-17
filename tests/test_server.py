@@ -81,6 +81,7 @@ class FakeAudioStream:
 def _live_message(
     *,
     input_text: str | None = None,
+    input_finished: bool = True,
     output_text: str | None = None,
     interrupted: bool = False,
     turn_complete: bool = False,
@@ -92,7 +93,11 @@ def _live_message(
     return SimpleNamespace(
         server_content=SimpleNamespace(
             interrupted=interrupted,
-            input_transcription=SimpleNamespace(text=input_text) if input_text else None,
+            input_transcription=(
+                SimpleNamespace(text=input_text, finished=input_finished)
+                if input_text
+                else None
+            ),
             output_transcription=SimpleNamespace(text=output_text) if output_text else None,
             turn_complete=turn_complete,
             model_turn=model_turn,
@@ -196,19 +201,22 @@ def test_ring_buffer_audio_is_sent_after_model_turn_completes(
 
     async def inject_speech(message) -> None:
         content = message.server_content
-        if content.output_transcription:
+        if content.input_transcription:
             FakeAudioStream.input_callbacks[0](
                 mic_audio,
                 server.INPUT_CHUNK_FRAMES,
                 None,
                 None,
             )
+            await asyncio.sleep(0)
+            assert session.realtime_inputs == []
         if content.turn_complete:
             await asyncio.wait_for(session.realtime_input_event.wait(), timeout=1)
 
     session = FakeLiveSession(
         controller,
         [
+            _live_message(input_text="Hello"),
             _live_message(output_text="One moment, please."),
             _live_message(turn_complete=True),
         ],
@@ -517,6 +525,12 @@ def test_transcript_detection_and_create_slip_endpoint(
     transcript = "Mera naam Aryan hai, mujhe naam change karwana hai"
     assert server._extract_visitor_name(transcript) == "Aryan"
     assert server._detect_service(transcript) == "dob-name-change"
+    hindi_transcript = (
+        "मेरा नाम आर्यन कुमार भार्गव है मुझे आर्यन कुमार भार्गव से "
+        "आर्यन कुमार शर्मा करवाना है"
+    )
+    assert server._extract_visitor_name(hindi_transcript) == "आर्यन कुमार भार्गव"
+    assert server._detect_service(hindi_transcript) == "dob-name-change"
 
     monkeypatch.setattr(server.controller, "visitor_name", "Aryan")
     monkeypatch.setattr(server.controller, "requested_service", "dob-name-change")
@@ -588,9 +602,16 @@ def test_cut_off_slip_reply_uses_transcript_fallback_once(
         controller,
         [
             _live_message(
-                input_text="Mera naam Aryan hai, mujhe naam change karwana hai"
+                input_text=(
+                    "मेरा नाम आर्यन कुमार भार्गव है मुझे आर्यन कुमार भार्गव से "
+                    "आर्यन कुमार शर्मा करवाना है"
+                )
             ),
-            _live_message(output_text="मैं आपके नाम बदलने के लिए एक हैंडऑफ़ स्लिप बना"),
+            _live_message(
+                output_text=(
+                    "ठीक है, नाम बदलने के लिए एक हैंडऑफ़ स्लिप तैयार करता हूँ"
+                )
+            ),
             _live_message(interrupted=True),
         ],
     )
@@ -614,7 +635,7 @@ def test_cut_off_slip_reply_uses_transcript_fallback_once(
     slips = [event for event in events if event["type"] == "handoff_slip"]
     assert len(slips) == 1
     assert controller.latest_slip is not None
-    assert controller.latest_slip["visitor_name"] == "Aryan"
+    assert controller.latest_slip["visitor_name"] == "आर्यन कुमार भार्गव"
     assert controller.latest_slip["service_type"] == "dob-name-change"
 
 

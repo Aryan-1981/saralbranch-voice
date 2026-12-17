@@ -218,6 +218,7 @@ _SERVICE_KEYWORDS: dict[str, tuple[str, ...]] = {
     "dob-name-change": (
         "नाम बदलवाना",
         "नाम बदलना",
+        "नाम बदलने",
         "नाम में सुधार",
         "नाम चेंज",
         "naam change",
@@ -275,6 +276,14 @@ _SERVICE_KEYWORDS: dict[str, tuple[str, ...]] = {
 
 
 def _detect_service(text: str) -> str | None:
+    if re.search(
+        r"(?:मेरा\s+नाम|mera\s+naam|my\s+name).{1,120}"
+        r"(?:से|\bse\b|from).{1,100}"
+        r"(?:करवाना|कराना|\bkarwana\b|\bkarana\b)",
+        text,
+        re.IGNORECASE,
+    ):
+        return "dob-name-change"
     for service_type, keywords in _SERVICE_KEYWORDS.items():
         for keyword in keywords:
             expression = re.escape(keyword).replace(r"\ ", r"\s+")
@@ -296,7 +305,7 @@ def _normalize_service_type(service_type: str) -> str | None:
 def _extract_visitor_name(text: str) -> str | None:
     patterns = (
         r"\b(?:my name is|mera naam|meri naam|naam hai)\s+(.+?)(?=\s+(?:hai|hain|hoon|hun|is)\b|[,।.!?]|$)",
-        r"मेरा\s+नाम\s+(.+?)(?=\s+(?:है|हैं|हूँ|हूं)\b|[,।.!?]|$)",
+        r"मेरा\s+नाम\s+(.+?)(?=\s+(?:हैं|है|हूँ|हूं)(?=\s|[,।.!?]|$)|[,।.!?]|$)",
     )
     for pattern in patterns:
         match = re.search(pattern, text, re.IGNORECASE)
@@ -537,9 +546,14 @@ class KioskSessionController:
         await self._set_status("idle", "Ready for next visitor (नए ग्राहक के लिए तैयार)")
         return {"ok": True, "session_id": self.session_id}
 
-    def remember_visitor_details(self, transcript: str) -> dict[str, str] | None:
+    def remember_visitor_details(
+        self,
+        transcript: str,
+        *,
+        extract_name: bool = True,
+    ) -> dict[str, str] | None:
         updated = False
-        name = _extract_visitor_name(transcript)
+        name = _extract_visitor_name(transcript) if extract_name else None
         if name and name != self.visitor_name:
             self.visitor_name = name
             updated = True
@@ -905,12 +919,14 @@ class KioskSessionController:
             ) -> bool:
                 if not raw_text.strip():
                     return already_alerted
-                if speaker == "visitor":
-                    visitor_details = self.remember_visitor_details(raw_text)
-                    if visitor_details:
-                        await manager.broadcast(
-                            {"type": "visitor_details", **visitor_details}
-                        )
+                visitor_details = self.remember_visitor_details(
+                    raw_text,
+                    extract_name=speaker == "visitor",
+                )
+                if visitor_details:
+                    await manager.broadcast(
+                        {"type": "visitor_details", **visitor_details}
+                    )
                 masked_text, alert_triggered, warning = sanitize_transcript(
                     raw_text,
                     count_events=not already_alerted,
@@ -1115,6 +1131,25 @@ class KioskSessionController:
                                 server_content.input_transcription
                                 and server_content.input_transcription.text
                             ):
+                                if (
+                                    getattr(
+                                        server_content.input_transcription,
+                                        "finished",
+                                        True,
+                                    )
+                                    is not False
+                                ):
+                                    if not model_busy:
+                                        model_busy = True
+                                        pause_started = time.monotonic()
+                                    while not mic_queue.empty():
+                                        try:
+                                            mic_queue.get_nowait()
+                                        except asyncio.QueueEmpty:
+                                            break
+                                    async with send_lock:
+                                        pass
+                                    self.record_event("visitor_input_finalized")
                                 visitor_turn_buffer += (
                                     server_content.input_transcription.text
                                 )

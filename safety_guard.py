@@ -14,8 +14,15 @@ _CARD_PATTERN = re.compile(
 _AADHAAR_PATTERN = re.compile(
     r"(?<!\d)\d{4}[ -]?\d{4}[ -]?\d{4}(?!\d)"
 )
+# Short secrets (OTP/PIN/CVV): 4-8 digits in total, optionally spoken in groups
+# such as "482 193" or "4 8 2 1". The digit total is checked in the callback.
 _SHORT_SECRET_NUMBER_PATTERN = re.compile(
-    r"(?<!\d)\d{4,8}(?!\d)"
+    r"(?<!\d)(?:\d{4,8}|\d{1,4}(?:[ -]\d{1,4}){1,3})(?!\d)"
+)
+# Indian postal PIN codes are 6 digits and are not secrets.
+_POSTAL_PIN_PATTERN = re.compile(
+    r"pin[- ]?code|पिन[- ]?कोड|postal[- ]?code",
+    re.IGNORECASE,
 )
 
 _SENSITIVE_LATIN_PATTERN = re.compile(
@@ -76,18 +83,47 @@ def reset_counters() -> None:
     scam_alerts_count = 0
 
 
+def _has_six_digit_number(text: str) -> bool:
+    return any(
+        sum(ch.isdigit() for ch in m.group(0)) == 6
+        for m in _SHORT_SECRET_NUMBER_PATTERN.finditer(text)
+    )
+
+
+def _strip_postal_pin_phrases(text: str, *, has_six_digits: bool) -> str:
+    """Drop "pin code" style phrases when a 6-digit (postal) number is involved."""
+    if not has_six_digits:
+        return text
+    return _POSTAL_PIN_PATTERN.sub(" ", text)
+
+
 def _has_sensitive_keyword(text: str) -> bool:
     if _SENSITIVE_LATIN_PATTERN.search(text):
         return True
     return any(kw in text for kw in _SENSITIVE_HINDI_KEYWORDS)
 
 
-def _keyword_near_span(text: str, start: int, end: int, window_words: int = _CONTEXT_WINDOW_WORDS) -> bool:
-    """Return True if a sensitive keyword appears within `window_words` before or after [start:end]."""
+def _keyword_near_span(
+    text: str,
+    start: int,
+    end: int,
+    window_words: int = _CONTEXT_WINDOW_WORDS,
+    *,
+    postal_number: bool = False,
+) -> bool:
+    """Return True if a sensitive keyword appears within `window_words` before or after [start:end].
+
+    When `postal_number` is True, "pin code" wording is ignored because a
+    6-digit number after it is a postal PIN code, not a secret.
+    """
     before_tokens = _WORD_TOKEN_PATTERN.findall(text[:start])
     after_tokens = _WORD_TOKEN_PATTERN.findall(text[end:])
-    before_window = " ".join(before_tokens[-window_words:])
-    after_window = " ".join(after_tokens[:window_words])
+    before_window = _strip_postal_pin_phrases(
+        " ".join(before_tokens[-window_words:]), has_six_digits=postal_number
+    )
+    after_window = _strip_postal_pin_phrases(
+        " ".join(after_tokens[:window_words]), has_six_digits=postal_number
+    )
     return _has_sensitive_keyword(before_window) or _has_sensitive_keyword(after_window)
 
 
@@ -120,7 +156,13 @@ def sanitize_transcript(
 
     def _replace_short_if_contextual(match: re.Match[str]) -> str:
         nonlocal pii_found
-        if _keyword_near_span(masked, match.start(), match.end()):
+        digit_count = sum(ch.isdigit() for ch in match.group(0))
+        if match.re is _SHORT_SECRET_NUMBER_PATTERN and not 4 <= digit_count <= 8:
+            return match.group(0)
+        postal = digit_count == 6 and match.re is _SHORT_SECRET_NUMBER_PATTERN
+        if _keyword_near_span(
+            masked, match.start(), match.end(), postal_number=postal
+        ):
             pii_found = True
             return MASK_TOKEN
         return match.group(0)
@@ -128,7 +170,11 @@ def sanitize_transcript(
     masked = _SHORT_SECRET_NUMBER_PATTERN.sub(_replace_short_if_contextual, masked)
     masked = _SPOKEN_SECRET_PATTERN.sub(_replace_short_if_contextual, masked)
 
-    keyword_found = _has_sensitive_keyword(text)
+    keyword_found = _has_sensitive_keyword(
+        _strip_postal_pin_phrases(
+            text, has_six_digits=_has_six_digit_number(text)
+        )
+    )
 
     if not pii_found and not keyword_found:
         return masked, False, ""
